@@ -1315,10 +1315,14 @@ RPGSystem.option .. {
 			if( self.isSkillFlagSealed( 1<<FLAG_BACKUPABLE)) return;	//	かばうが封じられていたら除外
 			if( getRelation( self, dmg.dst) != 1) return;	//	味方に対して飛んできた攻撃か
 			if( getRelation( self, dmg.src) != 2) return;	//	敵が仕掛けてきた攻撃か。パーティアタックは除外？
-			if( opd.tgttype == 0){
+			switch( opd.tgttype){
+			case 0:
 				if( dmg.dst.hprate() > 25) return;		//	ピンチ判定
-			}else{
-				//	指定した相手、ちょい後回し。。。
+				break;
+			case 1:
+				break;
+			case 2:
+				break;
 			}
 			local r = ::getvar( opd.rate, opd);
 			if( ::rnd( 1.0) > r) return;
@@ -1336,7 +1340,7 @@ RPGSystem.option .. {
 		}
 	},
 	props = [
-		{ pid="tgttype", lbl="$T.lbl_target", type=LIST, list=[{lbl="$T.lbl_pinchfriends", val=0}, {lbl="$T.lbl_cmdtgt", val=1}, ], defval=0}
+		{ pid="tgttype", lbl="$T.lbl_target", type=LIST, list=[{lbl="$T.lbl_pinchfriends", val=0}, {lbl="$T.cmdtgt11", val=1}, {lbl="$T.lbl_cmdtgt", val=2}, ], defval=0}
 		dmgrateprop,
 		userateprop,
 	],

@@ -581,5 +581,43 @@ with( skstudio){
 			return dbtype && dbtype!="map" && dbtype!="map_asset";		//	マップもこのエディタでは編集不能
 		}
 	});
-}
 
+
+	local dblist( dbside, type){
+		local t = dbside.typemap[type], dir = ::getResource( t.dir);
+		local a = [];
+		foreach( r in dir.getList()){
+			local v = r.getContent();
+			if( !v) continue;
+			a .. {
+				lbl = r["itemname"] || sprintf( "%S: %S", r.id, v["name"] || ""),
+				icon = r["itemicon"] || v["icon"],
+				res = r,
+				tips = r,
+				func = @( m) skstudio.openEditor( m.res.path)
+			};
+		}
+		return a;
+	}
+
+
+	registerMenu( { uid="menu_db", lbl="$T.lbl_data", order=35, isdir=true, submenu=@(){
+		local dbside = ::skstudio.getSideView( "side_dbview");
+		local a = [];
+		//	game type
+		local ga = dblist( dbside, "game");
+		a ... ga;
+		a .. { separator="*1"};
+		//	各種データタイプを追加
+		foreach( type in DBSideView.dbtypelist){
+			if( type=="game" || type=="*") continue;
+			a .. {
+				type = type,
+				lbl = "$T.side_dbview_%S" % type,
+				icon = ConfigResource.dbiconmap[type],
+				submenu = @() dblist( dbside, type)
+			}
+		}
+		return a;
+	}});
+}

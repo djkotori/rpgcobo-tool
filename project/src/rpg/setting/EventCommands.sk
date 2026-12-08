@@ -371,6 +371,19 @@ eventcmd .. {
 	}
 }
 
+local pagelist = @( pl){
+	local e = pl.ref, pa = e.data.page;	//	CustomEventEditor
+	local n = Math.max( 8, length( pa));
+	local a = [];
+	for( local l = 0;l < n;l ++){
+		local p = pa[l];
+		a .. { icon=char(0xf124+l), lbl=p?(length(p["memo"])?p.memo:"$T.lbl_page "..(l+1)):"---", val=l};
+	}
+	return a;
+}
+
+
+
 //	cmd_pagejump : 指定したページに処理をジャンプする
 //	※存在しないページにジャンプは無視される。
 //	※ワーク変数は現在のものを引きつぐ。
@@ -384,16 +397,7 @@ eventcmd .. {
 	color = color0
 
 	props = [
-		{ pid="page", lbl="$T.cmd_page" type=LIST, list=@( pl){
-			local e = pl.ref, pa = e.data.page;	//	CustomEventEditor
-			local n = Math.max( 8, length( pa));
-			local a = [];
-			for( local l = 0;l < n;l ++){
-				local p = pa[l];
-				a .. { icon=char(0xf124+l), lbl=p?(length(p["memo"])?p.memo:"ページ"..(l+1)):"---", val=l};
-			}
-			return a;
-		}, }
+		{ pid="page", lbl="$T.lbl_page" type=LIST, list=pagelist },
 	]
 
 	cmdinfo = @( cmd){
@@ -419,7 +423,7 @@ eventcmd .. {
 	color = color0
 	
 	props = [
-		{ pid="op", lbl="$T.lbl_operation" type=BOOL, },
+		{ pid="op", lbl="$T.cmd_getmain" type=BOOL, },
 		{ pid="time", lbl="$T.lbl_timeout", type=SCALAR, range=(0,100000), ui="bar", barrange=(0,3000,20), hide=@(pl) !pl.getParam( "op") },
 		{ pid="retvar", lbl="$T.cmd_getmain_retvar", type=VARIABLE, varbits=1|2, constbits=0, nullable=0, hide=@(pl) !pl.getParam( "op") },
 	]
@@ -1527,7 +1531,7 @@ eventcmd .. {
 	}
 }
 
-//	
+//	カスタムUIなどで指定した名前のUI要素にフォーカスを当てる。
 //	
 eventcmd .. {
 	category = 3
@@ -1555,6 +1559,8 @@ eventcmd .. {
 	}
 }
 
+//	UI操作のロックをする。カーソル移動や決定、キャンセルの操作が無効になる
+//	
 eventcmd .. {
 	category = 3
 	key = "cmd_lockui"
@@ -1580,6 +1586,57 @@ eventcmd .. {
 		runner.lockUI( cmd);
 	}
 }
+
+
+//	調べる等のトリガー操作を受け付ける。指定した期間に調べるを受けると、指定したページにジャンプする。
+//	複数同時のトリガーも受け付け可。ページが変わるとリセット。
+eventcmd .. {
+	category = 3
+	key = "cmd_listentrigger"
+	name = "$T.cmd_listentrigger"
+	icon = "\uead7"
+	color = color3
+	
+	props = [
+		{ pid="trigger", lbl = "$T.evtrigger", type = LIST
+			list = [
+				{ lbl="$T.evtrigger1", val=1 }
+				{ lbl="$T.evtrigger2", val=2 }
+				{ lbl="$T.evtrigger3", val=3 }
+				{ lbl="$T.evtrigger4", val=4 }
+				{ lbl="$T.evtrigger5", val=5 }
+			]
+		},
+		{ pid="searchtext", lbl="$T.lbl_searchtext", type=LISTORSTRING, 
+			list = [
+				{ lbl="$T.lbl_auto", icon="\ue65f", val=null, }
+				{ lbl="$T.btn_search", icon="\ueb3f", val="$T.btn_search", }
+				{ lbl="$T.btn_talk", icon="\ue91f", val="$T.btn_talk" }
+			];
+			get = @( prop, data) data[prop.pid] ?? null,
+			set = @( prop, data, val){ val[0] ? data[prop.pid] <- val : delete data[prop.pid]; },
+			hide = @( pl) !((#(1,2)).contains( pl.getParam( "trigger"))),
+			defval = "$T.attack",
+		},
+		{ pid="time", lbl="$T.lbl_timeout", type=SCALAR, range=(0,100000), ui="bar", barrange=(0,3000,20) },
+		{ pid="page", lbl="$T.lbl_page", type=LIST, list=pagelist },
+	]
+	defval = { time=1000, page=0, trigger=1 }
+	
+	cmdinfo = @( cmd){
+		local cmddef = RPGSystem.eventcmd[cmd.cmd];
+		local info = propstr( cmddef.props, cmd, "trigger") .. " ⇒ $T.lbl_page " .. (cmd["page"]);
+		return {
+			info = info,
+		}
+	}
+
+	exec = @( runner, cmd){
+		runner.listenTrigger( cmd);
+	}
+}
+
+
 
 ///////////////////////////////////////////////////////////////////////////////////
 //	シーンの遷移・制御

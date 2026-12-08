@@ -507,9 +507,10 @@ fs ssao
 	}
 
 	highp vec3 unpackn( highp uint u1){
-		const highp vec3 S = vec3( 1.0/1023.5, 1.0/1023.5, 1.0), T = -vec3( 1.0);
-		highp vec3 un = vec3( (uvec3( u1)>>uvec3( 0, 11, 21)) & uvec3( 2047, 2047, 2)) * S + T;
-		return vec3( un.xy, sqrt( clamp( 1.0-dot( un.xy, un.xy), 0.0, 1.0)) * un.z);
+		highp vec2 enc = vec2( float( u1&4095u)/4095.0, float( (u1>>12u)&2047u)/2047.0);
+		highp vec2 fenc = enc*4.0-2.0;
+		highp float f = dot( fenc, fenc);
+		return vec3( fenc*sqrt( max( 1.0-f*0.25, 0.0)), 1.0-f*0.5);
 	}
 
 	void main(){

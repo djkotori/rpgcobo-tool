@@ -154,20 +154,20 @@ class UIRightPanel
 	}
 	
 	function propevent( e){
+		if( e.id != ACTION_PERFORMED) return;
 		local cmd = e.actioncmd;
 		local view = propview;
-		local pid = cmd.prop.pid;
 		local time = editor.getFrameTime();
-		local tween = cmd.tween;
-		local val = cmd.val;
-		
-		local contkey = ""..view.."-"..pid;
+		local tween = cmd["tween"];
 		
 		// printf( "CMD %S contkey %S\n", encodeJSON( cmd), contkey);
-		switch( cmd.cmd){
+		switch( cmd["cmd"]){
 		case "key": case "prop":
+			local val = cmd.val;
 			if( cmd.cmd=="key" && tween<0) val = undefined;	//	キー消し用
 			else if( tween < 0) tween = null;
+			local pid = cmd.prop.pid;
+			local contkey = ""..view.."-"..pid;
 			local ops = editor.setSKViewParamOP( view, pid, time, val, tween);
 			editor.submitOp( ops[0], ops[1], contkey);
 			break;

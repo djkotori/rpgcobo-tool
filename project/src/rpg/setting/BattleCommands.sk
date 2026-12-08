@@ -19,7 +19,7 @@ function showSkillList( pc, items){
 	list.setValue( items);
 	battleui.action( "showlist").waitAction();	//	スキル選択UIはバトルUIを隠した状態で表示する
 	list.gpui.scrollNameToVisible( "i0", 0);
-	list.focusTo( "i0");	//	保存されたカーソルに合わせる。
+	list.focusTo( items[0]["_name"]);	//	保存されたカーソルに合わせる。
 	//	
 	if( battle.showskillinfo) battleui.action( "showdesc");
 	//	
@@ -234,17 +234,33 @@ battlecmd .. {
 	function selectSkill( bcmd, pc){
 		playSound( "SE013");
 		local st = ::rpgstage;
-		if( ::conf.setting.battletype == 0){	//	ターンバトル時
+		//	移動アクション
+		local fn(){
 			local pc3d = st.battle.getChara3D( pc);
 			pc3d.manuaction.act( @(){
 				pc.formation = pc.formation?0:1;
 				pc.updateScoreMap();
-				local p = st.battle.getBasePosition( pc);
+				local p = st.battle.getBasePosition( st.battle.members, pc);
 				pc3d.basepos = p;
 				move( {target = Vector3D( p), aim=false, spd=10.0, });
 			}).wait();
+		}
+		//
+		if( ::conf.setting.battletype == 0){	//	ターンバトル時
+			fn();
 			return false;	//	falseを返すとアニメーションをスキップ
 		}else{
+			//	隊列移動をするためのfuncタイプのスキルを生成
+			local skill = {
+				"aimani":{"id":"aim","mdlid":"CV000","part":0,"spd":1.0},
+				"cmdtgt":0,
+				"icon":"",
+				"name":"隊列変更",
+				"skilltype":"func",
+				"useact":{"id":"noop","scp":null},
+				"func_battle":fn,
+			};
+			return skill;
 		}
 		return false;
 	}

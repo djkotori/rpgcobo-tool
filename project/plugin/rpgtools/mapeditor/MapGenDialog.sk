@@ -23,6 +23,7 @@ class MapGenDialog extends UndoableDialog
 	gendata = null;		//	
 	blkmap = null;		//	{biomeid/objid : blkid/fblkid}
 	blockmaplist = null;	//	[blockmap, ...]		conf.map._meta.blockmaplist
+	bldlist = null;	//	[{aid,enabled},...] 街・村に配置する建物のリスト。チェックで有効・無効化。buildinglistに設定される
 
 	genthread = null;
 	busy = false;
@@ -33,12 +34,14 @@ class MapGenDialog extends UndoableDialog
 	tabs = null;			//	TabBehavior
 	proplist = null;	//	PropertyListBehavior
 	blocklist = null;	//	
+	buildinglist = null;	//	建物リスト
 
-	seltab = 0;			//	0:properties, 1:blocks
+	seltab = 0;			//	0:properties, 1:blocks, 2:buildings
 	
 	//	RIGHT
 	piclist = null;		//	GPUIListView : 生成済みのマップのサムネイル一覧
-	canvas = null;		//	CanvasBehavior
+	canvas = null;		//	MapGenCanvas
+	dofchk = null;
 	bw3d = null;		//	BlockWorld3D
 	bwcol = null;		//	b3Body<BlockColiderInterface>
 	selpic = null;		//	SKView : 選択されたpic
@@ -66,7 +69,7 @@ class MapGenDialog extends UndoableDialog
 
 		typemenu = MenuBehavior( view.findChild( "typemenu"), ::MapGenerators);
 		nummenu = MenuBehavior( view.findChild( "nummenu"), [1,2,3,4,5,6,7,8,9,10].map( @( v) +{ val=v, lbl=""..v, icon="\ue5cd"}));
-		tabs = TabsBehavior( view.findChild( "tabs"),["$T.lbl_properties","$T.lbl_blocks"]);
+		tabs = TabsBehavior( view.findChild( "tabs"),["$T.lbl_properties","$T.lbl_blocks","$T.lbl_buildings"]);
 		
 		proplist = PropertyListBehavior( view.findChild( "proplist"), null);
 		proplist.listview.addEventListener( ACTION_EVENT, propevent);
@@ -74,6 +77,8 @@ class MapGenDialog extends UndoableDialog
 		
 		blocklist = view.findChild( "blocklist");
 		blocklist.addEventListener( ACTION_EVENT, blockevent);
+		buildinglist = view.findChild( "buildinglist");
+		buildinglist.addEventListener( ACTION_EVENT, buildingevent);
 
 		piclist = view.findChild( "piclist");
 		piclist.addEventListener( ACTION_EVENT, picevent);
@@ -87,8 +92,9 @@ class MapGenDialog extends UndoableDialog
 		envmenu = MenuBehavior( view.findChild( "envmenu"), envlist);
 		envmenu.selectItem( @( v) v["id"]=="pbr_mapedit");
 		
-		canvas = CanvasBehavior( view.findChild( "canvas"), null);
+		canvas = MapGenCanvas( view.findChild( "canvas"), null);
 		canvas.view.renderer.setEnvironment( ::RenderSettings.getEnvironment( "pbr_mapedit"));
+		dofchk = view.findChild( "dofchk");
 
 		setType( ::MapGenerators[0].val);
 		tabs.selectTab( 0);
@@ -99,6 +105,16 @@ class MapGenDialog extends UndoableDialog
 		setBusy( false);
 
 		nummenu.selectItem( @( v) v.val==10);
+	}
+
+	function updateTabs(){
+		local gendef = ::MapGenerators.find( @( v) v.val==type);
+		local a = ["$T.lbl_properties","$T.lbl_blocks"];
+		if( gendef["usebuildings"]) a .. "$T.lbl_buildings";
+		tabs.setTabs( a);
+		if( seltab==2 && a[seltab]){
+			setTab( 0);
+		}
 	}
 
 	function updateFunc( dt){
@@ -116,6 +132,7 @@ class MapGenDialog extends UndoableDialog
 		}
 		proplist.listview.setEnabled( !value);
 		blocklist.setEnabled( !value);
+		buildinglist.setEnabled( !value);
 		piclist.setEnabled( !value);
 		view.findChild( "btn_apply").setEnabled( !value && !!bw3d);
 		view.findChild( "btn_copy").setEnabled( !value && !!bw3d);
@@ -142,6 +159,7 @@ class MapGenDialog extends UndoableDialog
 		type = t;
 		typemenu.selectItem( @( v) v.val==t);
 		gendata = {};
+		updateTabs();
 		local gendef = ::MapGenerators.find( @( v) v.val==t);
 		local props = gendef.props;
 		::setDefaultProperties( props, gendata);
@@ -149,9 +167,8 @@ class MapGenDialog extends UndoableDialog
 		proplist.setParameters( gendata);
 		//	blkmap
 		blkmap = clone gendef.blkmap;
-		// Reused rows can still show slots from the larger settlement palette.
-		local resetBlockList = gendef["settlement"] || (previous && previous["settlement"]);
-		updateBlockList( gendef, resetBlockList);
+		updateBlockList( gendef);
+		if( gendef["usebuildings"]) updateBuildingList( gendef);
 	}
 
 	function updateTerrainShapeLabel(){
@@ -162,10 +179,10 @@ class MapGenDialog extends UndoableDialog
 		row.cnt.setValue( "lbl", label);
 	}
 
-	function updateBlockList( gendef, resetBlockList){
+	function updateBlockList( gendef){
 		local defs = gendef.blkmaplist;
 		local count = length( defs), rows = (count+2)/3;
-		local slots = resetBlockList ? rows*3 : (count+2)/3*3;
+		local slots = rows*3;
 		blocklist.setRowCount( rows);
 		for( local i=0;i<slots;i++){
 			local def = i<count ? defs[i] : null;
@@ -184,13 +201,45 @@ class MapGenDialog extends UndoableDialog
 				v.setVisible( false);
 			}
 		}
-		if( resetBlockList && rows) blocklist.gpui.scrollViewToVisible( blocklist.rows[0], 0);
+		if( rows) blocklist.gpui.scrollViewToVisible( blocklist.rows[0], 0);
+	}
+
+	//	建物は基本的に同じリストになる。map_asset.json内でgroup==0のものを全てリストに入れる
+	function updateBuildingList( gendef){
+		local defs = [];
+		for( local l = 0;l < 999;l ++){
+			local aid = "MA%03d" % l;
+			local ma = ::conf._resource.map_asset[aid];
+			if( ma["group"]==0) defs .. {aid=aid, disable=false, lbl="V", type="asset"};
+		}
+		bldlist = defs;
+		local count = length( defs), rows = (count+2)/3;
+		local slots = rows*3;
+		buildinglist.setRowCount( rows);
+		for( local i=0;i<slots;i++){
+			local def = i<count ? defs[i] : null;
+			local r = buildinglist.rows[i/3], c = i%3;
+			if( !c){
+				for( local l = 0;l < 3;l ++){
+					local v = r.findChild( "i"..l);
+					if( !v.ref) v.ref = BuildingIcon( v);
+				}
+			}
+			local v = r.findChild( "i"..c);
+			if( def){
+				v.setVisible( true);
+				v.ref.setBuilding( def);
+			}else{
+				v.setVisible( false);
+			}
+		}
 	}
 
 	function setTab( idx){
 		seltab = idx;
 		proplist.listview.setVisible( idx==0);
 		blocklist.setVisible( idx==1);
+		buildinglist.setVisible( idx==2);
 	}
 	
 	function actionevent( e){
@@ -238,7 +287,18 @@ class MapGenDialog extends UndoableDialog
 			break;
 		case "envmenu":
 			local item = envmenu.selitem;
-			if( item) canvas.view.renderer.setEnvironment( ::RenderSettings.getEnvironment( item["id"]));
+			if( item){
+				canvas.view.renderer.setEnvironment( ::RenderSettings.getEnvironment( item["id"]));
+				if( !dofchk.isSelected()) canvas.view.renderer.setDOF( 0.0, 0.0);
+			}
+			break;
+		case "dofchk":
+			if( dofchk.isSelected()){
+				local ps = canvas.view.renderer.mainpass.ps;
+				canvas.view.renderer.setDOF( ps.postfx["dofrange"], ps.postfx["dofblur"]);
+			}else{
+				canvas.view.renderer.setDOF( 0.0, 0.0);
+			}
 			break;
 		}
 		super.actionevent( e);
@@ -372,6 +432,26 @@ class MapGenDialog extends UndoableDialog
 					self.blkmap[bi.def.id] <- oldval;
 					bi.setBlockItem( bi.def, oldval);
 				}];
+				submitOp( redo, undo, null);
+			}
+			break;
+		}
+	}
+
+	function buildingevent( e){
+		if( busy) return;
+		switch( e.id){
+		case ACTION_PERFORMED:
+			if( e.isMouseDown( BUTTON2_MASK)){
+			}else
+			if( e.actioncmd){
+				local bi = e.src.ref;
+				local self = this, item = e.actioncmd;
+				local redo = [@(){
+					item.disable = !item.disable;
+					bi.updateEnabled();
+				}];
+				local undo = redo;
 				submitOp( redo, undo, null);
 			}
 			break;
@@ -524,7 +604,7 @@ class MapGenDialog extends UndoableDialog
 			local mapgen = MapGenerator();
 			mapgen.gendef = gendef;
 			mapgen.blkmap = blkmap;
-			constructionParameters = mapgen.constructionAssetParameters();
+			constructionParameters = mapgen.constructionAssetParameters( bldlist);
 		}
 		// Clear the selection before destroying its native view.
 		selpic?.setSelected( false);
@@ -532,27 +612,34 @@ class MapGenDialog extends UndoableDialog
 		piclist.setRowCount( 0);
 		local dirname = "tmp/mapgen/"..seed;
 		FileRef( dirname).mkdirs(); sleep( 100);
-		local failures = [], count = 0;
-		for( local l = 0;l < num;l ++){
+		local failures = [], cntptr = ptr( 0);
+		local para = 3;
+		for( local l = 0;l < num;l += para){
 			//	1回のマップ生成を実行。複数並列にやっても良いが。
-			local ret;
-			try{
-				ret = execMapgen( dirname, seed+l, constructionParameters);
-			}catch( ex){
-				printexception( ex);
-				failures.push( ex.message);
-				continue;
+			local n = Math.min( para, num-l);
+			local waitptr = ptr( n);
+			for( local j = 0; j < n; j++){
+				newthread().start( @(){
+					try{
+						ret = execMapgen( dirname, seed+l+j, constructionParameters);
+						local i = ~cntptr;
+						cntptr << (~cntptr + 1);
+						piclist.setRowCount( i+1);
+						local r = piclist.rows[i];
+						r.setValue( "pic", ret.png);
+						r.ref = ret;
+					}catch( ex){
+						printexception( ex);
+						failures.push( ex.message);
+					}
+					waitptr << (~waitptr - 1);
+				}, this);
 			}
-			//	
-			piclist.setRowCount( count+1);
-			local r = piclist.rows[count];
-			r.setValue( "pic", ret.png);
-			r.ref = ret;
-			count++;
+			while( ~waitptr > 0) sleep( 50);
 		}
 		if( failures.len()){
 			// Retain inputs/output for reproducing failed seeds.
-			throw Exception( "%S / %S maps generated. Failed inputs retained in %S.\n%S" % (count, num, dirname, failures[0]));
+			throw Exception( "%S / %S maps generated. Failed inputs retained in %S.\n%S" % (~cntptr, num, dirname, failures[0]));
 		}
 	}
 
@@ -606,22 +693,22 @@ class MapGenDialog.MapGenCanvas extends CanvasBehavior
 {
 	function _getlocalmouse(){
 		local ms = ::rootview.mouses[0];
-		local pv = canvas.view, p = Vector3D( ms.mousex, ms.mousey, 0.0).transform( pv.getInvMatrix());
+		local pv = view, p = Vector3D( ms.mousex, ms.mousey, 0.0).transform( pv.getInvMatrix());
 		if( p.x < 0 || p.y < 0 || p.x >= pv.bnd.w, p.y >= pv.bnd.h){
 			return null;
 		}
 		return {lx:p.x, ly:p.y};	//	lx,lyでアクセスできるように、、、
 	}
-
+	
 	//	現在のマウス位置にフォーカスする。
 	function focusToMouse(){
 		local p = _getlocalmouse();
 		if( !p) return false;
-		local q = canvas.getRay( p.lx, p.ly);
+		local q = getRay( p.lx, p.ly);
 		local b3res = scn.b3world.rayTest( 1, q[0], q[1], -1, G_STAGE);	//	closest
 		foreach( br in b3res){
 			local fp = br.pointb;
-			canvas.camwork.moveTo( fp, canvas.camwork.hpb, 15.0);
+			camwork.moveTo( fp, camwork.hpb, 40.0);
 			return true;
 		}
 		return false;
@@ -630,11 +717,16 @@ class MapGenDialog.MapGenCanvas extends CanvasBehavior
 	//	マウス、キーイベント
 	function defevent( e){
 		switch( e.id){
-		case MOUSE_PRESSED:
-			if( e.isMouseDown( BUTTON3_MASK)){
+		case MOUSE_RELEASED:
+		{
+			if( e.isClicked() && e.isMouseDown( BUTTON3_MASK)){
+				e.consume();
 				focusToMouse();
 			}
+			if( e.isClicked() && e.isMouseDown( BUTTON2_MASK)){
+			}
 			break;
+		}
 		}
 	}
 }
@@ -723,7 +815,10 @@ class MapGenDialog.BlockSetIcon
 				switch( e.id){
 				case ACTION_PERFORMED:
 					local cmd = e.actioncmd, b = cmd["blk"];
-					if( !b) b = cmd["fblk"].fbtype | (cmd["fblk"].fbparam << 12);
+					if( !b){
+						if( !cmd["fblk"]) break;
+						b = cmd["fblk"].fbtype | (cmd["fblk"].fbparam << 12);
+					}
 					self.view.postActionEvent( b);
 					pop.close();
 					break;
@@ -732,5 +827,46 @@ class MapGenDialog.BlockSetIcon
 			});
 		}
 		pop.show( null, e.src);
+	}
+}
+
+//	buildinglistの各アイコン。クリックで有効・無効化
+class MapGenDialog.BuildingIcon
+{
+	view = null;
+	item = null;		//	aid
+
+	constructor( v){
+		view = v;
+		view.setValue( "lbl", "");
+		view.findChild( "icon").sp.visible = false;
+		view.addEventListener( ACTION_EVENT, actionevent);
+		v.ref = this;
+	}
+
+	//	int / string
+	function setBuilding( d){
+		item = d;
+		local ba = ::conf._resource.map_asset[d.aid];
+		local icon = view.findChild( "icon");
+		if( ba["bw64"]){
+			SelectAsset.getPreviewTex( ba.bw64, 0, @( tex){ icon.setSprite( Sprite( tex)); });
+		}
+		updateEnabled();
+	}
+
+	function updateEnabled(){
+		view.setValue( "lbl", rtf( item["disable"] ? "[E][#555][+3]\ue834" : "[E][#A3D900][+3]\ue834"));
+	}
+	
+	function actionevent( e){
+		switch( e.id){
+		case ACTION_PERFORMED:
+			if( e.isMouseDown( BUTTON1_MASK)){
+				view.postActionEvent( item);
+				e.consume();
+			}
+			break;
+		}
 	}
 }

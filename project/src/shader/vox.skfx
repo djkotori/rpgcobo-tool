@@ -159,6 +159,10 @@ fs vox
 			g.metal = m[0].y;
 			g.mtype = uint( m[0].w*255.1);
 			g.mparam = m[1];
+			if( g.mtype == 2u){
+				mediump float luma = dot( pix.xyz, vec3( 0.2126, 0.7152, 0.0722));
+				g.mparam.xyz *= clamp( mix( vec3( luma), pix.xyz, 1.35) * (0.72), 0.0, 1.0);
+			}
 			g.gsel = p1.x;
 		} : {
 			g.rough = 0.9;

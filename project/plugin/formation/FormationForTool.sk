@@ -1,0 +1,495 @@
+//***LicenseHere
+
+import VirtualKeyCode;
+import ModifiersMask;
+import PropertyType;
+import RPGPropertyType;
+
+local D = {
+	title : { "ja":"フォーメーション","en":"Formation"}
+	name : { "ja":"隊列","en":"Formation"}
+
+	defname = {"ja":"新しいフォーメーション", "en":"New Formation"}
+	defdesc = {"ja":"隊列の説明を書いてください。", "en":"Write the description of the formation."}
+	formidx = {"ja":"隊列番号","en":"Formation Index"}
+	partynum = {"ja":"パーティ人数","en":"Party Number"}
+	iniown = {"ja":"初めから所持","en":"Initially Owned"}
+};
+
+local srcdir = dirname( callee().getSourceName());
+
+////////////////////////////////////////////////////////////////////////////////
+//	
+//	DBEditorFormation : 隊列リストの作成
+//	
+
+local reqsprop = {
+	pid="reqs", lbl="$T.lbl_appearreqs", type=REQUIREMENTS, cnt="cnt6.ui", varbits=4|8|16, defval=null
+}
+
+local partynummenu(){
+	local maxmembers = ::conf.setting.maxmembers;
+	local a = [];
+	for( local l = 2;l <= maxmembers;l++){
+		a .. { id="add", lbl="×"..l, val=l};
+	}
+	return a;
+}
+
+class ::DBEditorFormation extends DBEditor
+{
+	static UIPATH = srcdir.."/dbeditor_formation.ui";
+
+	static props = [
+		{ ...RPGProperties.nameprop, defval=@() ::lang( D.defname) },
+		{ ...RPGProperties.descprop, defval=@() ::lang( D.defdesc) },
+		{ pid="iniown", lbl=@() ::lang( D.iniown), type=BOOL, defval=true },
+	];
+
+	//////////////////////////////////////////////////////////////////////////////////////
+	
+	selitem = null;			//	
+
+	//	view
+	itemlist = null;
+	proplist = null;
+	optionlist = null;		//	OptionList : 隊列オプション。隊列番号に対してオプション付与
+	mapmenu = null;
+	canvas = null;			//	FormationCanvas : 
+	
+	function init( path){
+		op = OperationStack();
+		setValue( "titlelbl", "$T.lbl_dbedit : " .. lang( D.title));
+		
+		proplist = PropertyListBehavior( findChild( "proplist"));
+		proplist.listview.addEventListener( ACTION_EVENT, propevent);
+		proplist.bindProperties( props);
+		optionlist = OptionListWithIndex( findChild( "optionlist"), this);
+		
+		addEventListener( ACTION_EVENT, actionevent);
+
+		res = ::getResource( path);
+		data = deepclone( res.getContent()) || {};
+		if( !data["items"]) data.items <- [];
+		
+		itemlist = ListBehavior( findChild( "itemlist"), data.items);
+		itemlist.multisel = true;
+		itemlist.dndfunc = 3;
+		itemlist.listview.addEventListener( ACTION_EVENT, itemevent);
+		itemlist.listview.addEventListener( ITEM_EVENT, itemevent);
+		itemlist.listview.addEventListener( KEY_EVENT, itemevent);
+		local self = this;
+		itemlist.setviewfunc = @( la, v, i){
+			v.setValue( "dataid", "%02d:" % la.items.indexOf( i));
+			v.setValue( "lbl", `${i["name"]}  (×${length(i["loc"])})`);
+			v.pickable = false;
+		}
+
+		local g = ::conf.map._meta.groups.find( @( g) g["id"]==-2);	//	battlemap
+		local maps = g.maps.map( @( mid){
+			local map = ::conf.map[mid];
+			if( !map) return null;
+			return { lbl="%S: %S" % (mid, map["name"]), icon="\uf11e", val=mid }
+		});
+		mapmenu = MenuBehavior( findChild( "mapmenu"), maps);
+		canvas = FormationCanvas( this, findChild( "canvas"));
+		canvas.setMapID( maps[0].val);
+		refresh();
+		itemlist.setSelectedItem( data.items[0]);
+		selectItem( data.items[0]);
+	}
+
+	function refresh(){
+		if( selitem){
+			proplist.setParameters( selitem);
+		}
+		proplist.listview.setVisible( !!selitem);
+		optionlist.setOptions( selitem["option"]);
+		itemlist.refreshItems();
+		canvas.setFormation( selitem);
+	}
+
+	//	
+	function selectItem( v){
+		selitem = v;
+		refresh();
+	}
+	
+	function execMenu( m){
+		printf( "%S execMenu %S\n", getclassname( this), encodeJSON( m));
+		switch( m["uid"]){
+		case "menu_edit_undo":
+			op.undo();
+			refresh();
+			::skstudio.updateChangeFile( this);
+			return true;
+		case "menu_edit_redo":
+			op.redo();
+			refresh();
+			::skstudio.updateChangeFile( this);
+			return true;
+		case "menu_file_save":
+			op.markSaved();
+			res.save( data);
+			::skstudio.updateChangeFile( this);
+			::skstudio.fileview.refreshDir( res.path);
+			return true;
+		}
+		return false;
+	}
+
+	function propevent( e){
+		local cmd = e.actioncmd;
+		if( cmd["cmd"] == "prop"){
+			local prop = cmd.prop;
+			local item = this.selitem;
+			local val = cmd.val;
+			local trk = null;//"-"..pid;
+			local oldval = ::getProperty( prop, item);
+			//	
+			local self = this;
+			local redo = [@(){
+				::setProperty( prop, item, val); if( prop["refresh"]) self.bindTypeProperties();
+			}];
+			local undo = [@(){
+				::setProperty( prop, item, oldval); if( prop["refresh"]) self.bindTypeProperties();
+			}];
+			submitOp( redo, undo, trk);
+			refresh();
+		}
+	}
+
+	function itemevent( e){
+		local cmd = e.actioncmd;
+		switch( e.id){
+		case ITEM_SELECTED:
+			selectItem( cmd);
+			break;
+		case ITEM_REMOVE:
+			deleteSelectedItems();
+			break;
+		case ITEM_SORT:
+		{
+			local li = data.items;
+			local oldli = clone li, newli = ::applyItemSort( clone li, e);
+			local redo = [@(){ li.clear() ... newli; }];
+			local undo = [@(){ li.clear() ... oldli; }];
+			submitOp( redo, undo);
+			itemlist.refreshItems();
+			break;
+		}
+		case ACTION_PERFORMED:
+			if( e.isMouseDown( BUTTON2_MASK)){
+				showItemContextMenu( e);
+			}
+			break;
+		}
+	}
+
+	//	
+	function showItemContextMenu( e){
+		local sels = itemlist.getSelectedItems( true);
+		local cbdata = getClipboard( "storeitem");	//	開くたびにクリップボード取得しちゃうけどまーだいじょぶかな
+		local menudata = [
+			{ id="add", lbl="$T.lbl_add", icon="\ue146", submenu=partynummenu },
+			"-",
+			{ id="copy", lbl="$T.menu_edit_copy", icon="\ue14d", disable=!sels },
+			{ id="paste", lbl="$T.menu_edit_paste", icon="\ue14f", disable=!cbdata},
+			"-",
+			{ id="delete", lbl="$T.lbl_delete", icon="\ue872", disable=!sels||length(data.items)<=1 },
+		]
+		local ret = MenuPopup.run( menudata);
+		switch( ret["id"]){
+		case "add":
+			e.src = null;
+			showAddItem( ret);
+			break;
+		case "copy":
+			putClipboard( "storeitem", sels);
+			break;
+		case "paste":
+			local data = this.data;
+			local vals = cbdata;
+			local oldsel = selitem;
+			local self = this;
+			local redo = [@(){ data.items ... vals; self.selectItem( vals[0]); self.itemlist.setSelectedItems( vals); }];
+			local undo = [@(){
+				foreach( v in vals) data.items.removeValue( v);
+				self.selectItem( oldsel);
+				self.itemlist.setSelectedItem( oldsel);
+			}];
+			submitOp( redo, undo);
+			refresh();
+			break;
+		case "delete":
+			deleteSelectedItems();
+			break;
+		}
+	}
+
+	function deleteSelectedItems(){
+		local delli = itemlist.getSelectedItems(), i0 = itemlist.curidx, self = this;
+		local li = data.items;
+		local oldli = clone li, newli = li.filter( @( v) !delli.contains( v));
+		local redo = [@(){
+			li.clear() ... newli;
+			local i = Math.min( i0, length( li)-1);
+			self.itemlist.setSelectedIndex( i);
+			self.selectItem( self.itemlist.items[i]);
+		}];
+		local undo = [@(){
+			li.clear() ... oldli;
+			self.itemlist.setSelectedIndex( i0);
+			self.selectItem( self.itemlist.items[i0]);
+		}];
+		submitOp( redo, undo);
+		itemlist.refreshItems();
+	}
+
+	function actionevent( e){
+		switch( e.src["name"]){
+		case "additembtn":
+			showAddItem( e);
+			break;
+		case "mapmenu":
+			canvas.setMapID( e.actioncmd["val"]);
+			break;
+		}
+	}
+
+	function showAddItem( m){
+		local data = this.data;
+		local oldsel = selitem;
+		local self = this;
+		local val = { option=[], loc=[]};
+		local n = m["val"] ?? 4;
+		for( local l = 0;l < n;l++){
+			val.loc .. getDefaultBasePosition( n, l);
+		}
+		::setDefaultProperties( props, val);
+		local redo = [@(){ data.items .. val; self.selectItem( val); self.itemlist.setSelectedItem( val); }];
+		local undo = [@(){ data.items.removeValue( val); self.selectItem( oldsel); self.itemlist.setSelectedItem( oldsel); }];
+		submitOp( redo, undo);
+		refresh();
+	}
+
+	//	FormationCanvasから呼ばれる
+	function locationChanged( i, loc){
+		local item = selitem;
+		if( !(loc <> item.loc[i])) return;		//	変わってない
+		local oldloc = item.loc[i];
+		local redo = [@(){ item.loc[i] = loc; }];
+		local undo = [@(){ item.loc[i] = oldloc; }];
+		submitOp( redo, undo);
+	}
+}
+
+class ::DBEditorFormation.OptionListWithIndex extends OptionList
+{
+	static ITEMUIPATH = "/plugin/rpgtools/dbeditor/ui/optionitem2.ui";
+
+	static function setviewfunc( la, v, i){
+		local lbl = ::OptionList.optiondesc( i);
+		if( i["perma"]) lbl = lbl .. "  \uf81d";
+		v.setValue( "lbl", lbl);
+		local opt = ::RPGSystem.option[i.opttype];
+		v.setValue( "icon", opt["icon"]);
+		v.setValue( "pnt", char( '①' + (i["idx"]||1)-1));
+		v.findChild( "visichk").setSelected( !i["hide"]);
+		v.pickable = false;
+	}
+
+	function createOptionData( opt){
+		local opd = super.createOptionData( opt);
+		opd.idx <- 1;
+		return opd;
+	}
+	
+	//	
+	function showOptionEdit( opd0, isnew=false){
+		local opt = ::RPGSystem.option[opd0.opttype];
+		local props = clone fget( opt, "props", opt, opd0);
+		props[0] <- #{ pid="idx", lbl=D.formidx, type=SCALAR, range=(1,6), }
+		props[1] <- #{ pid="G1", lbl="", type=HEADER, cnt="header0.ui"};
+		//
+		local propdef = {
+			name = opt.name, icon = opt.icon,
+			props = props,
+		}
+		local opd = PropertyEditPopup.run( null, propdef, opd0);
+		if( opd && opd<>opd0){
+			local li = optionitems;
+			local redo = [@(){ li[li.indexOf( opd0)] = opd; }];
+			local undo = [@(){ li[li.indexOf( opd)] = opd0; }];
+			if( isnew) editor.mergeOp( redo, undo); else editor.submitOp( redo, undo);
+			optionlist.refreshItems();
+		}
+	}
+}
+
+//	
+class ::DBEditorFormation.FormationCanvas
+{
+	editor = null;
+	view = null;		//	SK3DView
+	scn = null;			//	SK3DScene
+
+	mapid = null;		//	M800~: バトルグループのマップ
+	map = null;			//	
+	camdata = null;		//	
+
+	memberloc = null;	//	パーティメンバーの配置位置
+	locmat = null;		//	パーティメンバーの配置行列
+	invlocmat = null;
+	locplane = null;	//	Plane
+
+	bw = null;			//	BlockWorld
+	players = null;		//	RPG3DObject[] : 
+	bw3d = null;		//	SK3DBlockWorld :
+	grid = null;		//	SK3DObject : 
+
+	selp = null;
+	seloffs = null;		//	dx, dy
+
+	constructor( ed, v){
+		editor = ed;
+		view = v;
+		scn = v.scn;
+		view.renderer.setEnvironment( ::RenderSettings.getEnvironment( "pbr_mapedit"));
+		view.addUpdateFunc( updateFunc.bindenv( this));
+		view.addEventListener( MOUSE_EVENT, mouseevent);
+		players = [];
+	}
+
+	function setMapID( mid){
+		if( bw3d){
+			scn.removeObject( bw3d);
+			bw3d = null;
+		}
+		mapid = mid;
+		map = ::conf.map[mid];
+		bw = ::getResource( "/data/mapdata/%S.bw" % mapid).getContent();
+		bw3d = SK3DBlockWorld( bw);
+		bw3d.setVisibleFaceMask( 23);	//	裏と下は表示されないはず
+		scn.addObject( bw3d);
+		local cammk = Table.find( map.marker, @( v) v.name=="*maincam" );
+		setCamera( cammk);
+		memberloc = Table.find( map.marker, @( v) v.name=="*memberloc" );
+		local p = memberloc["pos"];
+		locmat = Matrix().translate( p[0]*0.5, p[1]*0.5, p[2]*0.5).rotate( memberloc["dir"]*Math.DTOR, 0.0, 0.0);
+		invlocmat = locmat.invert34();
+		//	grid
+		local pm = ToolMesh.createGridMesh( 1.0, 6);
+		pm.face[0].m.polygonoffset1 = -1100;
+		grid = SK3DObject( pm);
+		grid.pos( p[0]*0.5, p[1]*0.5+0.125, p[2]*0.5);
+		grid.rot << Quaternion.fromHPB( memberloc["dir"]*Math.DTOR, 0.0, 0.0);
+		scn.addObject( grid);
+		locplane = Plane();
+		locplane.setParam( Vector3D( 0, 1, 0), Vector3D( p[0]*0.5, p[1]*0.5, p[2]*0.5));
+		//
+		view.repaint();
+	}
+
+	function setCamera( mk){
+		local cd = SK3DCameraData();
+		cd.to( mk["pos"]).scale( 0.5).add( 0, mk["yoffs"], 0);
+		cd.hpb( mk["hpb"]).scale( Math.DTOR);
+		cd.fovy = mk.fovy;
+		cd.zoom = mk.viewport;
+		cd.toCamera( scn.maincamera);
+		camdata = cd;
+	}
+
+	function updateFunc( dt){
+		local asp = 1.0*view.bnd.w/view.bnd.h;
+		if( asp != scn.maincamera.aspect){
+			scn.maincamera.aspect = asp;
+		}
+		camdata.toCamera( scn.maincamera);
+		if( bw3d){
+			if( bw3d.checkUpdateInCameraMesh( scn.maincamera)){
+				view.repaint();
+			}
+		}
+		return true;
+	}
+
+	//	
+	function setFormation( d){
+		foreach( p in players) scn.removeObject( p);
+		players = [];
+		//
+		foreach( i, loc in d["loc"]){
+			local p = Vector3D( loc).transform( locmat);
+			local mdlid = "CV%03d" % i;
+			local rp3d = RPG3DObject.create3DObject( {mdlid=mdlid});
+			rp3d.setPosition( p);
+			rp3d.setDir( memberloc["dir"]*Math.DTOR);
+			players .. rp3d;
+			scn.addObject( rp3d);
+			rp3d.ref = i;
+			rp3d.popupInfo( {lbl=(!i?"'[W]":"'")..char( '①'+i)});
+		}
+	}
+
+	function setPosition( rp3d, pos){
+		local p = Vector3D( pos).transform( locmat);
+		rp3d.pos( p);
+		rp3d.matdirty = true;
+		view.repaint();
+	}
+
+	function mouseevent( e){
+		e.computeLocal( view.getInvMatrix());
+		switch( e.id){
+		case MOUSE_MOVED:
+			local r = view.rayTest( e.lx, e.ly, -1, -1).getReferences()[0];
+			if( r != selp){
+				selp?.setSelected( 0);
+				r?.setSelected( 1);
+				selp = r;
+				view.renderer.env.envcolor = 0x33ffffff;
+			}
+			break;
+		case MOUSE_PRESSED:
+			if( selp){
+				view.renderer.env.envcolor = 0xffcc00ff;
+				local gp = view.project( selp.pos);
+				seloffs = Vector3D( e.lx, e.ly, 0).sub( gp.x, gp.y, 0);
+				view.repaint();
+			}
+			break;
+		case MOUSE_DRAGGED:
+		case MOUSE_RELEASED:
+			if( selp){
+				local nx = e.lx - seloffs.x;
+				local ny = e.ly - seloffs.y;
+				local q = view.getRay( nx, ny), w = q[1]-q[0];
+				local t = locplane.getIntersectTime( q[0], w);
+				local fp = w.scale( t).add( q[0]);
+				local lp = fp.transform( invlocmat);
+				lp.x = Math.clamp( lp.x, -6, 6);
+				lp.y = 0;
+				lp.z = Math.clamp( lp.z, -6, 6);
+				setPosition( selp, lp);
+				if( e.id == MOUSE_RELEASED){
+					view.renderer.env.envcolor = 0x33ffffff;
+					local loc = [lp.x, 0.0, lp.z];
+					editor.locationChanged( selp.ref, loc);
+				}
+			}
+			break;
+		}
+	}
+}
+
+///////////////////////////////////////
+//	DBSideView, DBEditor に追加
+
+{
+	local gamedir = getResource( "/.x/game");
+	gamedir.list .. GameConfigResource( gamedir, "formation", lang( D.title), "\uf233");
+
+	DBEditor.registerDBType( "formation", DBEditorFormation);
+}

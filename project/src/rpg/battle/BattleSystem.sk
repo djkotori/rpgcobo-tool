@@ -267,6 +267,16 @@ class SkillCommand
 		act( skill["endact"]);
 	}
 
+	function funcSkillFunc(){
+		waitFor( src);
+		act( skill["useact"])?.wait();
+		local success = false;
+		local fn = skill["func_battle"];
+		success = fn( skill, src, dsts);	//	this=SkillCommand
+		act( skill["endact"]);
+		return success;
+	}
+
 	//	強化攻撃の実行メソッド。
 	function enhanceSkillFunc(){
 		//	使用演出
@@ -527,14 +537,16 @@ class FuncCommand
 {
 	order = 0;				//	ターンバトルでは行動順ソート用。アクティブバトルでは減っていき0になったら実行。
 	src = null;				//	RPGChara : コマンドの実行者
+	dsts = null;			//	RPGChara[] : コマンド選択時の範囲選択対象。dstも含む。dstが死んでたらここから選びなおしたり。
 	func = null;			//	function : 実行する関数。
 
 	flags = 0;				//	ターン消費コマンドとか
 
-	constructor( s, o, f){
+	constructor( s, o, f, d=null){
 		src = s;
 		order = o;
 		func = f;
+		dsts = d;
 	}
 
 	function exec(){

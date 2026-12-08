@@ -34,6 +34,7 @@ enum MapGenBiomeID
 	INNERWALL = 4,		//	壁の内側。上からは真っ黒に見える。
 	LAKE1 = 7,			//	
 	LAKE2 = 8,			//	
+	DESERTHILL = 9,		//	
 	//	ブロック定義バリエーション
 	MOUNTAIN_VAR = 13,		//	山のバリエーション
 	SNOWROAD = 14,		//	雪道
@@ -47,6 +48,7 @@ enum MapGenBiomeID
 	TOWN_CLIFF = 16,
 	TOWN_TREES = 17,
 	CASTLE_WALL_WALK = 18,
+	HILL = 19,
 };
 
 enum MapGenObjectID
@@ -78,8 +80,16 @@ enum MapGenObjectID
 	BRIDGE_M = 39,		//	8ブロックまで
 };
 
+//	Castleのインテリアがどの位置に配置されるべきかのヒント
+enum MapGenPlaceHint
+{
+	WALLSIDE = 1,
+	WALLDECO = 2,
+};
+
 import MapGenBiomeID;
 import MapGenObjectID;
+import MapGenPlaceHint;
 
 ///////////////////////////////////////////////////////////////////////////////////////
 //	MapGeneratorのパラメータ。全て RANGE タイプ。
@@ -260,9 +270,9 @@ local pens = [
 			1.0,	//	SNOW
 		],
 		bioobjdensmap = {
-			[PLAIN]:     { [ROCK_S]: 0.2, [ROCK_M]: 0.1, [ROCK_L]: 0.1, [TREES_S]: 0.2, [TREES_M]: 0.04, [TREES_L]: 0.0, [TREE_S]: 0.1,[FLOWERS_A]: 0.4, [FLOWERS_B]: 0.3, [FLOWERS_C]: 0.3},
+			[PLAIN]:     { [ROCK_S]: 0.15,[ROCK_M]: 0.07,[ROCK_L]: 0.05, [TREES_S]: 0.2, [TREES_M]: 0.04, [TREES_L]: 0.0, [TREE_S]: 0.1,[FLOWERS_A]: 0.4, [FLOWERS_B]: 0.3, [FLOWERS_C]: 0.3},
 			[DESERT]:    { [ROCK_S]: 0.3, [ROCK_M]: 0.4, [ROCK_L]: 0.3, [TREES_S]: 0.03, [TREES_M]: 0.0,  [TREES_L]: 0.0, [TREE_S]: 0.2, [FLOWERS_A]: 0.0, [FLOWERS_B]: 0.0, [FLOWERS_C]: 0.0},
-			[FOREST]:    { [ROCK_S]: 0.1, [ROCK_M]: 0.2, [ROCK_L]: 0.05,[TREES_S]: 0.34,[TREES_M]: 1.5,  [TREES_L]: 0.4, [TREE_S]: 0.65, [FLOWERS_A]: 0.05,[FLOWERS_B]: 0.1, [FLOWERS_C]: 0.0},
+			[FOREST]:    { [ROCK_S]: 0.13,[ROCK_M]: 0.1, [ROCK_L]: 0.04,[TREES_S]: 0.34,[TREES_M]: 1.5,  [TREES_L]: 0.4, [TREE_S]: 0.65, [FLOWERS_A]: 0.05,[FLOWERS_B]: 0.1, [FLOWERS_C]: 0.0},
 			[MOUNTAIN]:  { [ROCK_S]: 0.2, [ROCK_M]: 0.4, [ROCK_L]: 0.6, [TREES_S]: 0.04,[TREES_M]: 0.02, [TREES_L]: 0.0, [TREE_S]: 0.0, [FLOWERS_A]: 0.0, [FLOWERS_B]: 0.0, [FLOWERS_C]: 0.0},
 			[COAST]:     { [ROCK_S]: 0.1, [ROCK_M]: 0.0, [ROCK_L]: 0.1, [TREES_S]: 0.0, [TREES_M]: 0.0,  [TREES_L]: 0.0, [TREE_S]: 0.2, [FLOWERS_A]: 0.0,[FLOWERS_B]: 0.0, [FLOWERS_C]: 0.0},
 			[SNOW]:      { [ROCK_S]: 0.0, [ROCK_M]: 0.1, [ROCK_L]: 0.1, [TREES_S]: 0.0, [TREES_M]: 0.2,  [TREES_L]: 0.2, [TREE_S]: 0.0, [FLOWERS_A]: 0.0,[FLOWERS_B]: 0.0, [FLOWERS_C]: 0.0},
@@ -275,7 +285,7 @@ local pens = [
 			[PLAIN]=2|(1<<5), [DESERT]=2|(7<<5), [FOREST]=2|(27<<5), 
 			[COAST]=5|(4<<5), [SNOW]=2|(33<<5), 
 			[MOUNTAIN]=2|(24<<5), [EXMOUNTAIN]=2|(57<<5), [ROAD]=2|(6<<5), [SNOWROAD]=197,	[BRIDGE]=3|(22<<5), 
-			[RIVER]=8|(0<<5), [LAKE]=8|(0<<5), [SEA]=8|(0<<5), 
+			[RIVER]=8|(0<<5), [LAKE]=8|(1<<5), [SEA]=8|(0<<5), 
 			[MOUNTAIN_VAR]=2|(0<<5),
 			//
 			[ROCK_S]=20|(17<<12), [ROCK_M]=20|(18<<12), [ROCK_L]=20|(19<<12), 
@@ -285,23 +295,33 @@ local pens = [
 			[BRIDGE_SS]=3|(57<<12),
 		},
 		//	zoom時の境界処理。川や道路の境界を滑らかにする。川はボールド処理を施す。
-		zoomfunc = @(){
+		zoomfunc = @( lv, src){
 			local rnd = rnd;
-			local wbits = (1<<SEA)|(1<<LAKE)|(1<<RIVER)|(1<<BRIDGE);
-			return @( win, b4){
+			local bwbits = (1<<SEA)|(1<<LAKE)|(1<<RIVER)|(1<<BRIDGE);
+			local wbits = (1<<SEA)|(1<<LAKE)|(1<<RIVER);
+			return @( win, b4, x, z){
 				local c = win[4];
 				b4.fill( c);
 				switch( c){
-				case RIVER: case ROAD: case BRIDGE: case COAST:
+				case RIVER: case BRIDGE:// case COAST:
+					break;
+				case ROAD: //	橋を塞いじゃってるかチェック
+					if( win.countUsed( BRIDGE)){
+						local f = win[1], l = win[3], b = win[7], r = win[5], wb;
+						if( f==BRIDGE && ((1<<(wb=src.get( x, z-2))) & wbits)) b4.fill( wb);
+						if( l==BRIDGE && ((1<<(wb=src.get( x-2, z))) & wbits)) b4.fill( wb);
+						if( b==BRIDGE && ((1<<(wb=src.get( x, z+2))) & wbits)) b4.fill( wb);
+						if( r==BRIDGE && ((1<<(wb=src.get( x+2, z))) & wbits)) b4.fill( wb);
+					}
 					break;
 				case SEA: case LAKE:
 					if( win.countUsed( c) < 9 && win.countUsed( RIVER) == 0){
 						local x = rnd( 0, 0xffff);
 						local f = win[1], l = win[3], b = win[7], r = win[5];
-						if( !((1<<f) & wbits) && (f==COAST || (x&2))) b4[0] = b4[3] = f;
-						if( !((1<<l) & wbits) && (l==COAST || (x&8))) b4[0] = b4[1] = l;
-						if( !((1<<b) & wbits) && (b==COAST || (x&32))) b4[1] = b4[2] = b;
-						if( !((1<<r) & wbits) && (r==COAST || (x&256))) b4[2] = b4[3] = r;
+						if( !((1<<f) & bwbits) && (f==COAST || (x&2))) b4[0] = b4[3] = f;
+						if( !((1<<l) & bwbits) && (l==COAST || (x&8))) b4[0] = b4[1] = l;
+						if( !((1<<b) & bwbits) && (b==COAST || (x&32))) b4[1] = b4[2] = b;
+						if( !((1<<r) & bwbits) && (r==COAST || (x&256))) b4[2] = b4[3] = r;
 					}
 					break;
 				case MOUNTAIN:
@@ -326,7 +346,7 @@ local pens = [
 							b4.fill( RIVER);
 						}
 					}else
-					if( win.countUsed( COAST)){
+					if( b != COAST && win.countUsed( COAST)){
 						local x = rnd( 0, 0xffff);
 						if( f==COAST && (x&0x5)) b4[0] = b4[3] = COAST;
 						if( l==COAST && (x&0x50)) b4[0] = b4[1] = COAST;
@@ -352,28 +372,39 @@ local pens = [
 				}
 			}
 		},
+		biofinishfunc = @( bio){
+			local src = clone bio;
+			local wbits = (1<<SEA)|(1<<LAKE)|(1<<RIVER);
+			local w = bio.width, h = bio.height;
+			for( local z = 0, i = 0;z < h;z ++){
+				for( local x = 0;x < w;x ++, i++){
+					local b = src[i];
+					if( !((1<<b) & wbits)){	//	周囲に水系が多い場合は水系に置き換える。これバイオームの処理にしないと。。。
+						local sc = src.countUsed( SEA, x-1, z-1, 3, 3), lc = src.countUsed( LAKE, x-1, z-1, 3, 3), rc = src.countUsed( RIVER, x-1, z-1, 3, 3);
+						if( sc + lc + rc > 5){
+							bio[i] = (sc > lc && sc > rc) ? SEA : (lc > rc) ? LAKE : RIVER;
+						}
+					}else
+					if( b == ROAD){	//	道が川や海を塞いじゃってる場合に対処。
+					}
+				}
+			}
+			return bio;
+		}
 		//	バイオーム画像からブロック、高さ画像を生成する。dst[i] = blk | (y<<16) の形式で返す。
 		blkheightfunc = @( bio, dst){
 			local w = bio.width, h = bio.height;
 			local basey = getrange( "basey", 2.5), hscale = getrange( "heightscale", 1.0), hnoise = getrange( "heightnoise", 1.0);
 			local biohmap = gendef.biohmap, blkmap = blkmap, rnd = rnd;
-			local wbits = (1<<SEA)|(1<<LAKE)|(1<<RIVER);
+			local ibits = (1<<LAKE)|(1<<RIVER)|(1<<BRIDGE);
 			return @( x, z, i){
 				local b = bio[i];
 				local blk = blkmap[b], bh = biohmap[b];
 				local y = basey * hscale * bh;	//	ブロックのyはバイオームごとに基本固定の値になる。ノイズでの上下みたいなのは無し。
-				if( !((1<<b) & wbits)){	//	周囲に水系が多い場合は水系に置き換える。
-					local sc = bio.countUsed( SEA, x-1, z-1, 3, 3), lc = bio.countUsed( LAKE, x-1, z-1, 3, 3), rc = bio.countUsed( RIVER, x-1, z-1, 3, 3);
-					if( sc + lc + rc > 5){
-						b = (sc > lc && sc > rc) ? SEA : (lc > rc) ? LAKE : RIVER;
-						blk = blkmap[b]; bh = biohmap[b];
-						y = basey * hscale * bh;
-					}
-				}
 				switch( b){
 				case MOUNTAIN:
 					local nm = Math.pow( (bio.countUsed( MOUNTAIN, x-2, z-2, 5, 5) + bio.countUsed( EXMOUNTAIN, x-2, z-2, 5, 5)) / 25.0, 1.4);
-					local nz = ::NoiseGen.value( x*0.15, z*0.15, 13245, 3, 2.0, 0.5);
+					local nz = ::NoiseGen.value( x*0.15, z*0.15, 13245, 2, 2.0, 0.5);
 					y += (nz * 6.2 * nm ) * hnoise;
 					local w = ::NoiseGen.worley( x*0.14, z*0.14, 512412); w*=w;
 					if( w >= 0.1){ y -= 1; }
@@ -383,8 +414,8 @@ local pens = [
 					local nm = Math.pow( (bio.countUsed( EXMOUNTAIN, x-2, z-2, 5, 5)) / 25.0, 1.4);
 					local nz = ::NoiseGen.value( x*0.15, z*0.15, 13245, 2, 2.0, 1.5);// x*0.15, z*0.15, 13245, 3, 2.0, 0.5);
 					y += (nz * (3.5 + 5.2*nm)) * hnoise;
-					local w = ::NoiseGen.worley( x*0.14, z*0.14, 512412); w*=w;
-					if( w >= 0.1) y -= 1.5;
+					// local w = ::NoiseGen.worley( x*0.14, z*0.14, 512412); w*=w;
+					// if( w >= 0.1) y -= 1.5;
 					if( nz <= 0.2){ blk = blkmap[MOUNTAIN]; }
 					else if( nz <= 0.4){ blk = blkmap[MOUNTAIN_VAR]; }
 					break;
@@ -402,7 +433,19 @@ local pens = [
 				case BRIDGE:	//	橋はオブジェクトで配置
 					blk = blkmap[RIVER];
 					y = basey * hscale * biohmap[RIVER];
+					//	BRIDGEもRIVER化するので続行
+				case RIVER: case LAKE:
+					local g = getisland( x, z, ibits);
+					if( !g[SEA]){	//	海に面してなかったら水面を引き上げる
+						local hb = g[COAST] ? COAST : (g[PLAIN]|g[DESERT]|g[FOREST]|g[SNOW]|g[ROAD]) ? PLAIN : MOUNTAIN;
+						y = basey * hscale * biohmap[hb];
+						blk = blkmap[LAKE];
+					}else{
+						blk = blkmap[RIVER];
+					}
 					break;
+				// case SEA:
+				// 	break;
 				}
 				y = Math.iround( y);
 				return blk | (y<<16);
@@ -414,7 +457,7 @@ local pens = [
 			local objs = [];
 			//	橋の配置。1/2バイオームで実行
 			{
-				local basey = getrange( "basey", 2.5) * getrange( "heightscale", 1.0);
+				local basey = Math.iround( getrange( "basey", 2.5) * getrange( "heightscale", 1.0));
 				local w = bio0.width, d = bio0.height;
 				local sz = 4, hs = sz/2;
 				local trees = [TREE_M, TREE_L];
@@ -422,7 +465,7 @@ local pens = [
 					if( bio0[z*w+x]!=BRIDGE) continue;
 					local objid = BRIDGE_SS;
 					local rot = (bio0[z*w+x-1]==ROAD&&bio0[z*w+x+1]==ROAD) ? 1 : 0;
-					objs .. { objid=objid, x=x*2+1, z=z*2+1-rot, rot=rot, y=basey};
+					objs .. { objid=objid, x=x*2+1, z=z*2+1-rot, rot=rot, y=basey-1};
 					objbmp.draw( pens[sz], x-hs, z-hs);
 				}
 			}
@@ -996,33 +1039,39 @@ local settlementLabels = [
 	"Ground", "Sand / Fields", "Garden", "Wall", "Inner Wall",
 	"Road", "Bridge / Entrance", "River", "Lake", "Outside / Inner Wall",
 	"Floor", "Wood Floor", "Stone Floor", "Furniture", "Pavement",
-	"Sea", "Cliff", "Trees", "Castle Wall Walk"
+	"Sea", "Cliff", "Trees", "Castle Wall Walk", "Hill",
 ];
 local settlementBlocksTown = [
-	2|(1<<5), 2|(7<<5), 2|(27<<5), 3|(16<<5), 3|(35<<5),
-	2|(6<<5), 3|(22<<5), 8, 8, 3|(35<<5),
+	2|(1<<5), 610, 2|(27<<5), 3|(16<<5), 3|(35<<5),
+	2|(6<<5), 643, 8, 8, 578,	//	sea==deserthill...
 	//	TOWN_FLOOR, TOWN_WOOD_FLOOR, TOWN_STONE_FLOOR, TOWN_FURNITURE, TOWN_PAVEMENT
 	483, 66, 451, 1187, 99,
 	//	TOWN_SEA, TOWN_CLIFF, TOWN_TREES, TOWN_CASTLE_WALL_WALK
-	8, 2|(24<<5), 2|(27<<5), 3|(17<<5)
+	8, 386, 2|(27<<5), 3|(17<<5)
+	//	HILL
+	450
 ];
+local settlementBlocksVillage = with clone settlementBlocksTown{
+	this[TOWN_STONE_FLOOR] = 226;
+}
+
 local settlementBlocksCastle = [
 	2|(1<<5), 2|(7<<5), 2|(27<<5), 3|(16<<5), 3|(35<<5),
 	99, 3|(22<<5), 8, 8, 3|(35<<5),
 	//	TOWN_FLOOR, TOWN_WOOD_FLOOR, TOWN_STONE_FLOOR, TOWN_FURNITURE, TOWN_PAVEMENT
 	483, 1155, 1475, 1187, 899,
 	//	TOWN_SEA, TOWN_CLIFF, TOWN_TREES, TOWN_CASTLE_WALL_WALK
-	8, 2|(24<<5), 2|(27<<5), 3|(17<<5)
+	8, 386, 2|(27<<5), 3|(17<<5)
 ];
-
 
 
 local townColors = [
 	_c(104,146,86), _c(196,168,103), _c(54,122,65), _c(124,90,67),
 	_c(77,54,49), _c(154,116,76), _c(218,176,74), _c(60,150,210),
-	_c(40,90,180), _c(22,28,38), _c(183,151,96), _c(151,105,66),
+	_c(40,90,180), _c(173, 135, 72), _c(183,151,96), _c(151,105,66),			//	9=DESERTHILL
 	_c(157,157,148), _c(83,61,43), _c(132,126,116), _c(38,103,155),
-	_c(100,103,113), _c(25,69,42)
+	_c(100,103,113), _c(25,69,42), _c(255,0,0),
+	_c(151, 139, 85) // HILL
 ];
 local castleColors = [
 	_c(128,137,116), _c(190,170,112), _c(76,116,72), _c(126,129,136),
@@ -1125,7 +1174,7 @@ local settlementPalette = [
 	paletteProp("settlementProp_shade_tree","Shade Tree",20,1,trees,["settlementProp_shade_tree"]),
 	paletteProp("settlementProp_conifer","Conifer",20,2,trees,["settlementProp_conifer"]),
 	paletteProp("forest_tree","Forest Tree",20,0,trees),
-	paletteProp("settlementProp_palm","Palm",20,20,trees,["settlementProp_palm"]),
+	paletteProp("settlementProp_palm","Palm",20,5,trees,["settlementProp_palm"]),
 	paletteProp("settlementProp_cactus","Cactus",20,15,trees,["settlementProp_cactus"]),
 	paletteProp("settlementProp_shrub","Shrub",20,55,trees,["settlementProp_shrub"]),
 	paletteProp("settlementProp_rock","Rock",20,17,trees,["settlementProp_rock"]), null, null,
@@ -1151,9 +1200,11 @@ local settlementPalette = [
 	paletteProp("civicObject3_14","Statue",3,14,[FB_EXTERIOR],["civicObject3_14"]), null
 ];
 
-local castleProp( lbl, kind, variant, pages, fits=null, key=null){
+local castleProp( lbl, kind, variant, pages, fits=null, key=null, plc=0){
 	if( !key) key = "castleObject"..kind.."_"..variant;
-	return paletteProp(key,lbl,kind,variant,pages,[key],fits);
+	local t = paletteProp(key,lbl,kind,variant,pages,[key],fits);
+	if( plc) t.plc <- plc;
+	return t;
 }
 
 local castlePalette = [
@@ -1164,11 +1215,11 @@ local castlePalette = [
 	paletteBlock("ballroom_floor","Ballroom Floor",3|(34<<5)),
 	paletteBlock("training_dummy_wood","Dummy Wood",3|(34<<5)),
 	castleProp("Throne",4,31,furniture, null, "castleObject4_31"),castleProp("Chair",4,4,furniture, null, "castleObject4_4"), castleProp("Table",4,7,furniture, null, "castleObject4_7"),
-	castleProp("Bed",4,14,furniture, null, "castleObject4_14"), castleProp("Royal Bed",4,15,furniture, null, "castleObject4_15"), castleProp("Bookcase",4,9,furniture, null, "castleObject4_9"),
-	castleProp("Chest",4,11,furniture, null, "castleObject4_11"), castleProp("Barrel",4,21,furniture, null, "castleObject4_21"), castleProp("Bucket",4,41,furniture, null, "castleObject4_41"),
-	castleProp("Counter",4,10,furniture, null, "castleObject4_10"), castleProp("Stove",2,7,lamps, null, "castleObject2_7"), castleProp("Cooking Pot",4,23,furniture, null, "castleObject4_23"),
-	castleProp("Candle",2,4,lamps, null, "castleObject2_4"), castleProp("Piano",4,40,furniture, null, "castleObject4_40"), castleProp("Sword Rack",4,30,furniture, null, "castleObject4_30"),
-	castleProp("Shield Rack",4,28,furniture, null, "castleObject4_28"), castleProp("Book",4,33,furniture, null, "castleObject4_33"), castleProp("Documents",4,34,furniture, null, "castleObject4_34"),
+	castleProp("Bed",4,14,furniture, null, "castleObject4_14"), castleProp("Royal Bed",4,15,furniture, null, "castleObject4_15"), castleProp("Bookcase",4,9,furniture, null, "castleObject4_9", WALLSIDE),
+	castleProp("Chest",4,11,furniture, null, "castleObject4_11", WALLSIDE), castleProp("Barrel",4,21,furniture, null, "castleObject4_21"), castleProp("Bucket",4,20,furniture, null, "castleObject4_41"),
+	castleProp("Counter",4,10,furniture, null, "castleObject4_10"), castleProp("Stove",2,7,lamps, null, "castleObject2_7", WALLSIDE), castleProp("Cooking Pot",4,23,furniture, null, "castleObject4_23"),
+	castleProp("Candle",2,6,lamps, null, "castleObject2_4"), castleProp("Piano",4,40,furniture, null, "castleObject4_40"), castleProp("Sword Rack",4,30,furniture, null, "castleObject4_30", WALLDECO),
+	castleProp("Shield Rack",4,28,furniture, null, "castleObject4_28", WALLDECO), castleProp("Book",4,33,furniture, null, "castleObject4_33"), castleProp("Documents",4,34,furniture, null, "castleObject4_34"),
 	castleProp("Tableware",4,35,furniture, null, "castleObject4_35"), castleProp("Statue",3,14,furniture, null, "castleObject3_14"), null, null
 ];
 
@@ -1179,24 +1230,13 @@ local settlementHeight = @( bio, dst){
 	local keepHeight = Math.max( 6, wallheight), keepRegions = [];
 	local castle = gendef.val=="castle", plan = assetPlan;
 	if( castle){
-		// foreach( region in plan["regions"]){
-		// 	if( region.kind=="keep" || region.kind=="keep_expansion") keepRegions.push( region);
-		// 	else if( region.kind=="castle_portal") keepHeight = Math.max( keepHeight, region.objectHeight);
-		// 	// else if( region.kind=="castle_front_door")
-		// 	// 	keepHeight = Math.max( keepHeight, paletteObject(plannedPaletteValue("castleGate", "castleGate")).br.h+1);
-		// }
+		local oasis = assetPlan["settlementSite"]=="oasis", village = gendef.val=="village";
+		local hmap = #{[HILL]:3, [TOWN_TREES]:oasis?-1:3, [TOWN_CLIFF]:9, [PLAIN]:0, [DESERT]:0.0, [FOREST]:village?3:0, [DESERTHILL]:3.5, [LAKE]:-1};
+		local win5 = RGBAImage( 5, 5), win3 = RGBAImage( 3, 3);
 		return @( x, z, i){
 			local b = bio[i], y = basey;
 			switch( b){
 			case WALL: case INNERWALL: case SEA:
-				// if( b!=SEA){
-				// 	local row = bio.height-1-z;
-				// 	local curtain = plan && plan["castleDefenseMask"] && plan.castleDefenseMask[row*bio.width+x]==2;
-				// 	if( !curtain && (!plan || keepRegions.find(@(r) x>=r.x0 && x<=r.x1 && row>=r.y0 && row<=r.y1))){
-				// 		y += keepHeight;
-				// 		break;
-				// 	}
-				// }
 				if( b==INNERWALL){
 					local m = ((x&2)^(z&2));
 					if( m) ++y;
@@ -1212,13 +1252,35 @@ local settlementHeight = @( bio, dst){
 			case TOWN_TREES:
 				break;
 			case RIVER: case LAKE: case TOWN_SEA:
-				y = Math.max( 0, basey-1); break;
+				y = Math.max( 0, basey-1);
+				break;
+			case TOWN_CLIFF: case TOWN_TREES: case HILL: case PLAIN: case DESERT: case FOREST: case DESERTHILL:
+			{
+				local _h = ((x/2)*51234+(z/2)*6153);
+				local dy = 0;
+				local xx = x+(::NoiseGen.value( (x/2)*0.3, (z/2)*0.3, 6123, 1, 1, 1)*2-1);
+				local zz = z+(::NoiseGen.value( (x/2)*0.3, (z/2)*0.3, 7741, 1, 1, 1)*2-1);
+				win5.clear( b);
+				win5.draw( bio, -(xx-2), -(zz-2));
+				foreach( b, d in hmap){
+					local n = win5.countUsed( b);
+					dy += n * d;
+				}
+				dy /= 25.0;
+				local nz = ::NoiseGen.value( x*0.03, z*0.03, 63245, 2, 2.0, 0.5) * 1.3 + 0.2;
+				y += Math.iround(dy*nz); break;
+				break;
+			}
 			}
 			return blkmap[b] | (y<<16);
 		}
 	}else{
+		local oasis = assetPlan["settlementSite"]=="oasis", village = gendef.val=="village";
+		local hmap = #{[HILL]:3, [TOWN_TREES]:oasis?-1:3, [TOWN_CLIFF]:9, [PLAIN]:0, [DESERT]:0.0, [FOREST]:village?3:0, [DESERTHILL]:3.5, [LAKE]:-1};
+		local win5 = RGBAImage( 5, 5), win3 = RGBAImage( 3, 3);
+		local woodfloor = blkmap[ oasis ? DESERTHILL : TOWN_WOOD_FLOOR];
 		return @( x, z, i){
-			local b = bio[i], y = basey;
+			local b = bio[i], y = basey, blk = blkmap[b];
 			switch( b){
 			case WALL: case INNERWALL: case SEA:
 				y += wallheight; break;
@@ -1226,14 +1288,57 @@ local settlementHeight = @( bio, dst){
 				y += Math.max( 1, wallheight-1); break;
 			case TOWN_FURNITURE:
 				y += 2; break;
-			case TOWN_CLIFF:
-				y += 6; break;
-			case TOWN_TREES:
+			case TOWN_CLIFF: case TOWN_TREES: case HILL: case PLAIN: case DESERT: case FOREST: case DESERTHILL:
+			{
+				local _h = ((x/2)*51234+(z/2)*6153);
+				local dy = 0;
+				local xx = x+(::NoiseGen.value( (x/2)*0.3, (z/2)*0.3, 6123, 1, 1, 1)*2-1);
+				local zz = z+(::NoiseGen.value( (x/2)*0.3, (z/2)*0.3, 7741, 1, 1, 1)*2-1);
+				win5.clear( b);
+				win5.draw( bio, -(xx-2), -(zz-2));
+				foreach( b, d in hmap){
+					local n = win5.countUsed( b);
+					dy += n * d;
+				}
+				dy /= 25.0;
+				local nz = ::NoiseGen.value( x*0.03, z*0.03, 63245, 2, 2.0, 0.5) * 1.3 + 0.2;
+				y += Math.iround(dy*nz); break;
 				break;
-			case RIVER: case LAKE: case TOWN_SEA:
-				y = Math.max( 0, basey-1); break;
 			}
-			return blkmap[b] | (y<<16);
+			case RIVER: case TOWN_SEA: case LAKE:
+				y = Math.max( 0, basey-1); break;
+			case BRIDGE:
+				if( !bio.countUsed( RIVER, x-1, z-1, 3, 3)){
+					blk = blkmap[TOWN_STONE_FLOOR];
+				}else{
+					if( bio.countUsed( RIVER, x-1, z, 3, 1)){
+						y += ((z%3)<2) ? 1 : 0;
+					}else{
+						y += ((x%3)<2) ? 1 : 0;
+					}
+				}
+				break;
+			case TOWN_WOOD_FLOOR:
+				blk = woodfloor;
+				break;
+			case TOWN_PAVEMENT:
+				win3.clear( b);
+				win3.draw( bio, -(x-1), -(z-1));
+				if( win3.countUsed( b) != 9){
+					blk = blkmap[TOWN_STONE_FLOOR];
+				}
+				break;
+			case ROAD:
+				if( village){
+					win5.clear( b);
+					win5.draw( bio, -(x-2), -(z-2));
+					if( win5.countUsed( b) == 25){
+						blk = blkmap[oasis ? TOWN_CLIFF : TOWN_STONE_FLOOR];
+					}
+				}
+				break;
+			}
+			return blk | (y<<16);
 		}
 	}
 };
@@ -1293,12 +1398,7 @@ foreach( t in ["castle", "town", "village", ]){
 		props .. { pid="terrainProtrusion", lbl={ja="地形の張り出し・川幅（%）", en="Terrain Extensions / River Width (%)"}, type=RANGE, cnt="cnt6.ui", range=(0,100), q=1, defval=[0,100] };
 		props .. { pid="terrainSmoothness", lbl={ja="地形の輪郭の滑らかさ（%）", en="Terrain Edge Smoothing (%)"}, type=RANGE, cnt="cnt6.ui", range=(0,100), q=1, defval=[100,100] };
 		props .. { pid="villageMainRoadCount", lbl={ja="中心から伸びる大通りの本数", en="Main Roads from Village Center"}, type=RANGE, cnt="cnt6.ui", range=(0,4), q=1, defval=t=="village" ? [1,4] : [2,4] };
-		props .. { pid="orientation", lbl={ja="地形の向き", en="Site Orientation"}, type=LIST, list=[
-			{ lbl="$T.lbl_random", val={} },
-			{ lbl="0°", val={siteRotation=0} }, { lbl="90°", val={siteRotation=1} },
-			{ lbl="180°", val={siteRotation=2} }, { lbl="270°", val={siteRotation=3} }
-		], defval={} };
-		props .. { pid="site", lbl={ja="立地", en="Settlement Site"}, type=LIST, list=[
+		props[2] <- { pid="site", lbl={ja="立地", en="Settlement Site"}, type=LIST, list=[	//	シードの次にねじ込む
 			{ lbl="$T.lbl_random", val={} },
 			{ lbl="Plains", val={settlementSite=0} },
 			{ lbl="Coast", val={settlementSite=1} },
@@ -1308,8 +1408,13 @@ foreach( t in ["castle", "town", "village", ]){
 			{ lbl="Lake", val={settlementSite=5} },
 			{ lbl="Oasis", val={settlementSite=6} }
 		], defval={} };
+		props[3] <- { pid="orientation", lbl={ja="地形の向き", en="Site Orientation"}, type=LIST, list=[
+			{ lbl="$T.lbl_random", val={} },
+			{ lbl="0°", val={siteRotation=0} }, { lbl="90°", val={siteRotation=1} },
+			{ lbl="180°", val={siteRotation=2} }, { lbl="270°", val={siteRotation=3} }
+		], defval={} };
 		if( t == "town"){
-			props .. { pid="city", lbl={ja="街の種類", en="City Type"}, type=LIST, list=[
+			props[4] <- { pid="city", lbl={ja="街の種類", en="City Type"}, type=LIST, list=[
 				{ lbl="$T.lbl_random", val={} },
 				{ lbl="Medieval City", val={townCityType=0} },
 				{ lbl="Castle Town", val={townCityType=1} },
@@ -1320,7 +1425,7 @@ foreach( t in ["castle", "town", "village", ]){
 	}
 	local blkmap = {}, blkmaplist = [];
 	local colors = t == "castle" ? castleColors : townColors;
-	local settlementBlocks = t=="castle" ? settlementBlocksCastle : settlementBlocksTown;
+	local settlementBlocks = t=="castle" ? settlementBlocksCastle : t=="village" ? settlementBlocksVillage : settlementBlocksTown;
 	foreach( id, color in colors){
 		blkmap[id] <- settlementBlocks[id];
 		if( t=="castle" && (id==INNERWALL || id==SEA)) blkmap[id] = settlementBlocks[WALL];
@@ -1333,8 +1438,10 @@ foreach( t in ["castle", "town", "village", ]){
 		ROAD,BRIDGE,null,
 		WALL,INNERWALL,null,
 		TOWN_FLOOR,TOWN_WOOD_FLOOR,TOWN_STONE_FLOOR
-	] : [PLAIN,DESERT,FOREST, RIVER,LAKE,TOWN_SEA,
-		ROAD,BRIDGE,TOWN_PAVEMENT, WALL,INNERWALL,SEA,
+	] : [PLAIN,DESERT,FOREST, 
+		HILL, DESERTHILL, ROAD,BRIDGE,
+		RIVER,LAKE,TOWN_SEA,
+		TOWN_PAVEMENT, WALL,INNERWALL,
 		TOWN_FLOOR,TOWN_WOOD_FLOOR,TOWN_STONE_FLOOR, TOWN_FURNITURE,TOWN_CLIFF,TOWN_TREES];
 	foreach( id in terrainIds){
 		blkmaplist .. (id==null ? null : {id:id,lbl:settlementLabels[id],type:"blk", blkpages=(id==RIVER || id==LAKE || id==TOWN_SEA) ? [8] : [2,5,3]});
@@ -1358,7 +1465,8 @@ foreach( t in ["castle", "town", "village", ]){
 		lbl=lblmap[t], val=t, stageparams=stageparamsmap[t],
 		settlement=true, props=props,
 		biocolor=colors, blkmap=blkmap, blkmaplist=blkmaplist,
-		bioobjdensmap={}, objsizemap={}, blkheightfunc=settlementHeight
+		bioobjdensmap={}, objsizemap={}, blkheightfunc=settlementHeight,
+		usebuildings=(t!="castle"),
 	};
 }
 
@@ -1378,6 +1486,9 @@ class MapGenerator
 	rangemap = null;			//	getrangeを保存
 	//	生成結果
 	dst = null;					//	RGBAImage: srcから生成するフルサイズのマップ画像。blk(8), hight(8), fblk(8)
+	bio = null;					//	RGBAImage: バイオーム情報のマップ画像。toBlockWorldでもいる。。。
+	island = null;				//	RGBAImage: アイランド情報。独立したバイオームの領域を示す。
+	islandinfo = null;			//	array: island画像のidに対する情報。
 	objs = null;				//	樹木などオブジェクトのリスト。MapGenerationDataのobjsと同じ。
 	settlementWallHeight = 0;
 	assetPlan = null;
@@ -1404,43 +1515,34 @@ class MapGenerator
 				}
 			}
 		}
-		// Deep interior doors do not identify a street-facing entrance.
-		return score < 4.5 ? best : null;
+		if( score < 4.5) return best;
+		//	基本的に手前中央をドアとする
+		return { x=Math.clamp( int(bw.w*0.5)-1, 0, bw.w-2), z=0, side=0 };
 	}
 
-	function constructionAssetName( asset){
-		local name=asset["name"],text="";
-		if( typeof(name)==SS_TABLE){ foreach( lang,label in name) text=text .. label .. " "; }
-		else if( name) text=name;
-		return text;
+	function constructionAssetInfo( bits){
+		if( bits & ((1<<4)|(1<<5)|(1<<6)|(1<<7)|(1<<8))){
+			return { group=bits, limit=1};
+		}
+		if( bits & ((1<<2)|(1<<3)|(1<<15))){
+			local lim = Math.max( gendef["assetPlotCount"][0]/3, 1);
+			return { group=bits, limit=lim};
+		}
+		return { group=0, limit=0};
 	}
-	function constructionAssetLimitGroup( text){
-		foreach( word in ["教会","神殿","寺院","church","Church","temple","Temple"])
-			if( text.contains(word)) return 1;
-		foreach( word in ["城","宮殿","castle","Castle","palace","Palace"])
-			if( text.contains(word)) return 2;
-		return 0;
-	}
-	function constructionAssetParameters(){
+
+	function constructionAssetParameters( bldlist){
 		local count = 0, buildingCount = 0, parameters = {};
 		local assets = ::conf._resource.map_asset;
 		foreach( aid in Table.keys( assets).sort()){
 			if( !aid.startsWith( "MA")) continue;
-			local asset = assets[aid], text = constructionAssetName(asset);
-			local category = -1;
-			foreach( word in ["家", "屋敷", "ショップ", "倉庫", "アパート", "教会", "宿", "店", "城", "house", "House", "shop", "Shop", "warehouse", "Warehouse", "apartment", "Apartment", "church", "Church", "castle", "Castle"]){
-				if( text.contains( word)){ category = 0; break; }
+			local asset = assets[aid];
+			local category = -1, residential = false, ai = null;
+			if( bldlist.find( @( v) v.aid==aid && !v["disable"])){
+				category = 0;
+				residential = true;
+				ai = constructionAssetInfo( asset["tags"]);
 			}
-			local limitGroup=constructionAssetLimitGroup(text);
-			local residential=false;
-			foreach(word in ["家","屋敷","house","House","manor","Manor","mansion","Mansion","residence","Residence"])
-				if(text.contains(word)) residential=true;
-			foreach(word in ["ショップ","倉庫","アパート","宿","店","shop","Shop","warehouse","Warehouse","apartment","Apartment"])
-				if(text.contains(word)) residential=false;
-			if(limitGroup>0) residential=false;
-			if( category<0 && limitGroup>0) category=0;
-			if( text.contains( "橋") || text.contains( "bridge") || text.contains( "Bridge")) category = 1;
-			if( text.contains( "城壁") || text.contains( "wall") || text.contains( "Wall")) category = 2;
 			if( category < 0 || !asset["bw64"]) continue;
 			local bw = objbw( aid), id = 0;
 			for( local i = 2;i < length( aid);i++) id = id*10 + aid[i]-'0';
@@ -1460,8 +1562,8 @@ class MapGenerator
 				parameters[key .. "Category"] <- category;
 				parameters[key .. "Residential"] <- residential?1:0;
 				parameters[key .. "Rotation"] <- rot;
-				parameters[key .. "LimitGroup"] <- limitGroup;
-				parameters[key .. "MaxCount"] <- limitGroup>0 ? 1 : 0;
+				parameters[key .. "LimitGroup"] <- ai["group"]|0;
+				parameters[key .. "MaxCount"] <- ai["limit"]|0;
 				if( door){
 					local opening = IRect3D( door.x,0,door.z,2,1,2).transform( m);
 					local normal = [(0,0,1),(1,0,0),(0,0,-1),(-1,0,0)][door.side];
@@ -1524,8 +1626,7 @@ class MapGenerator
 			parameters["wallHeight"] <- settlementWallHeight;
 		}
 		local numeric = null;
-		if( gendef["settlement"])
-			numeric = constructionParameters ? clone constructionParameters : constructionAssetParameters();
+		if( gendef["settlement"]) numeric = clone constructionParameters;
 		parseopts( parameters, args, numeric);
 		if( gendef["settlement"]){
 			local paramfile = `$tmpdir/${outid}_params.json`;
@@ -1609,6 +1710,10 @@ class MapGenerator
 		if( gendef["imgscale"] && gendef["imgscale"] > 1){
 			bio = zoomBiomeImage( bio);
 		}
+		if( gendef["biofinishfunc"]){
+			bio = gendef.biofinishfunc( bio);
+		}
+		this.bio = bio;
 		//	次にフリーブロックを配置していく
 		objs = generateObjects( bio, bio0);
 		//	バイオームからブロック、高さを決定する。
@@ -1628,8 +1733,34 @@ class MapGenerator
 	function getrange( pid, defval=0.0){
 		if( pid in rangemap) return rangemap[pid];
 		local r = gendata[pid];
-		if( !r) return defval;
-		return rangemap[pid] <- rnd( r[0], r[1]);
+		return rangemap[pid] <- (r ? rnd( r[0], r[1]) : defval);
+	}
+	
+	//	要bio
+	function getisland( x, z, biomask){
+		local id = island[x+z*bio.width];
+		if( islandinfo[id]) return islandinfo[id];
+		if( !island){ island = RGBAImage( bio.width, bio.height); island.clear( -1); islandinfo = []; }
+		local newid = length( islandinfo), img = island;
+		local nmap = { id=newid, area=0, };	//	neighbor map
+		local fn( c, x, z){
+			nmap[c] <- (nmap[c]+1);		//	undefined+1 = 1
+			if( (1<<c)&biomask){
+				img.set( newid, x, z);
+				++nmap.area;
+				return true;
+			}else{
+				return false;
+			}
+		}
+		bio.floodvisit( x, z, fn);
+		islandinfo[newid] <- nmap;
+		return nmap;
+	}
+
+	function clearislands(){
+		island = null;
+		islandinfo = null;
 	}
 
 	function parseopts( tb, args, numeric=null){
@@ -1782,20 +1913,10 @@ class MapGenerator
 		for( local z = 0, i = 0;z < h;z ++){
 			for( local x = 0;x < w;x ++, i++){
 				local block = fn( x, z, i);
-				if( settle){
-					if( assetPlan && assetPlan["heightOffsets"] && assetPlan.heightOffsets.len() == w*h){
-						local offset = assetPlan.heightOffsets[(h-1-z)*w+x];
-						block += offset<<16;
-					}
-					if( assetPlan && assetPlan["shoreCuts"] && assetPlan.shoreCuts.len() == w*h){
-						local cut = assetPlan.shoreCuts[(h-1-z)*w+x];
-						local height = Math.max( 0,(block>>>16)-cut);
-						block = (block&0xffff)|(height<<16);
-					}
-				}
 				dst[i] = block;
 			}
 		}
+		// if( island) skPutClipboardData( island);	//	test
 		return dst;
 	}
 
@@ -1827,11 +1948,6 @@ class MapGenerator
 			local side = normal[2]>0 ? 0 : (normal[0]>0 ? 1 : (normal[2]<0 ? 2 : 3));
 			if( Math.max(aw.w,aw.d)>12 && side!=2)
 				throw Exception( "Buildings with a longest side over 12 blocks must face south: " .. aid);
-			local group=constructionAssetLimitGroup(constructionAssetName(asset));
-			if( group>0){
-				if( facilityCounts[group]) throw Exception("Duplicate unique settlement facility: " .. aid);
-				facilityCounts[group] <- 1;
-			}
 			local bounds = IRect3D( 0,0,0,aw.w,aw.h,aw.d).transform( IMat().rotate( rot));
 			if( bounds.w != plot.x1-plot.x0+1 || bounds.d != plot.y1-plot.y0+1)
 				throw Exception( "Construction asset size changed. Generate the map again: " .. aid);
@@ -1859,16 +1975,7 @@ class MapGenerator
 		local placed=[],obj=paletteObject(plannedPaletteValue("castleGate", "castleGate")),br=obj.br;
 		foreach( r in assetPlan.regions){
 			if( r.kind!="castle_front_door") continue;
-			// if( r.x1-r.x0+1!=br.w || r.y1-r.y0+1<br.d)
-			// 	throw Exception("Castle gate dimensions do not match the reserved opening");
 			local x=r.x0,z=bw.d-1-r.y1,ground=dst[x+z*bw.w]>>>16,y=ground+1;
-			// if( y+br.h>=bw.h) throw Exception("Castle gate is too tall for the map");
-			// Clear the complete opening and frame the existing, unlocked gate.
-			// bw.fillBlock(IRect3D(r.x0,y,bw.d-1-r.y0,r.x1-r.x0,br.h,r.y1-r.y0),0);
-			// local stone=blkmap[WALL];
-			// bw.fillBlock(IRect3D(x-1,y,z,1,br.h+1,2),stone);
-			// bw.fillBlock(IRect3D(x+br.w,y,z,1,br.h+1,2),stone);
-			// bw.fillBlock(IRect3D(x-1,y+br.h,z,br.w+2,1,2),stone);
 			local cxz = regionCenter( r, obj, bw);
 			placePaletteObject( bw, obj, [cxz[0]+1, y, cxz[1]] );	//	正門は1マス右へ寄せる（開口の中央に合わせる）
 			local t = {x:x,y:y,z:z,width:br.w,height:br.h,};
@@ -1915,12 +2022,10 @@ class MapGenerator
 			local x=r.x0,z=bw.d-1-r.y1,ground=dst[x+z*bw.w]>>>16,y=ground+1;
 			if( r.kind=="castle_detail") y+=assetPlan.regions[r.parentIndex].objectHeight;
 			local width=r.x1-r.x0+1,depth=r.y1-r.y0+1,rot=r.rotation;
-			// for( local dz=0;dz<depth;dz++) for( local dx=0;dx<width;dx++)
-			// 	if( (dst[x+dx+(z+dz)*bw.w]>>>16)!=ground) throw Exception("Castle fixture ground is uneven: " .. r.role);
 			local actualBounds=null, objectType=r.objectType, objectVariant=r.objectVariant;
 			local key="castleObject"..r.objectType.."_"..r.objectVariant;
 			local slot=key=="castleObject4_5" ? "settlementProp_bench" : key;
-			local value=plannedPaletteValue(key,slot);
+			local value=plannedPaletteValue( key,slot);
 			if( !value){
 				printf( "WAAAAAAAAN %S   not found %S\n", key, encodeJSON( r, 4));
 				continue;
@@ -1929,38 +2034,15 @@ class MapGenerator
 			objectType=obj["aid"] || obj["fbtype"]; objectVariant=obj["fbparam"]&0x3ff;
 			local bounds=IRect3D(obj.br);
 			local cxz = regionCenter( r, obj, bw);
-			// if( (r.kind=="castle_door" ? (bounds.w>width || bounds.d>depth) : (bounds.w!=width || bounds.d!=depth)) || bounds.h!=r.objectHeight)
-			// 	throw Exception("Castle fixture size changed: " .. r.role);
-			// if( y+bounds.h+(r.kind=="castle_door"?1:0)>bw.h) throw Exception("Castle fixture is too tall: " .. r.role);
 			if( r.kind=="castle_door" && !obj["maid"]){
-				local wr = clone obj.br;//IMat( cxz[0],y,cxz[1]+1).rotate( rot).transform( IRect3D(-3,0,0,6,bounds.h,1));
+				local wr = clone obj.br;
 				wr.offset( cxz[0], y-wr.y, cxz[1]);
 				bw.fillBlock( wr,blkmap[WALL]);
-				// bw.fillBlock(IRect3D(x,y,z,width,bounds.h,depth),0);
-				// bw.fillBlock(IRect3D(x,y,z,width,bounds.h,depth),blkmap[WALL]);
-				// A stone reveal and lintel join the thin wooden leaf to the
-				// full wall thickness. The jamb footprints are reserved in Plan.
 				local lintel=(rot&1) ? IRect3D(x-1,y+bounds.h,z,width+2,1,depth) : IRect3D(x,y+bounds.h,z-1,width,1,depth+2);
 				bw.fillBlock(lintel,blkmap[WALL]);
-				// bw.fillBlock(IRect3D(x,ground,z,width,1,depth),blkmap[TOWN_STONE_FLOOR]);
 			}
-			// else
-			// for( local dz=0;dz<depth;dz++) for( local dx=0;dx<width;dx++) for( local dy=0;dy<bounds.h;dy++){
-			// 	local block=bw.blockat(x+dx,y+dy,z+dz);
-			// 	if( block && ::Block.getFlags(block)&BLK_SOLID) throw Exception("Castle fixture is obstructed: " .. r.role);
-			// }
 			placePaletteObject(bw,obj,[cxz[0], y, cxz[1]]);
-			// local positioned=paletteFreeBlock(value,rot,[x-bounds.x,y-bounds.y,z-bounds.z]);
-			// bw.placeFreeBlock(positioned);
-			actualBounds = bounds;	//	てきとーに。。。
-			// local placed={role:r.role,parentIndex:r.parentIndex,linkedRegionId:r.linkedRegionId,rotation:rot,
-			// 	objectType:objectType,objectVariant:objectVariant,x:actualBounds.x,y:actualBounds.y,z:actualBounds.z,
-			// 	width:actualBounds.w,depth:actualBounds.d,height:actualBounds.h};
-			// if( r.kind=="castle_door") doors.push(placed);else if(r.kind=="castle_detail")details.push(placed);else fixtures.push(placed);
 		}
-		// foreach( p in portals) for(local dz=0;dz<p.depth;dz++) for(local dx=0;dx<p.width;dx++) for(local dy=0;dy<p.height;dy++)
-		// 	if(bw.blockat(p.x+dx,p.y+dy,p.z+dz)!=p.block) throw Exception("Castle door jamb is missing from the final world");
-		// saveDiagnostic("last_castle_interior.json",{seed:assetPlan.seed,castleType:assetPlan.archetype,finalWorldChecked:true,rooms:rooms,fixtures:fixtures,doors:doors,details:details,surfaces:surfaces,portals:portals,clearances:clearances});
 	}
 
 	function placeSettlementFacilities(bw){
@@ -1980,31 +2062,9 @@ class MapGenerator
 			local slot=key=="civicObject4_5" ? "settlementProp_bench" : key;
 			local value=plannedPaletteValue(key,slot,r.objectType|(r.objectVariant<<12));
 			local obj=paletteObject(value,r.rotation),bounds=IRect3D(obj.br);
-			// if(bounds.w!=r.x1-r.x0+1 || bounds.d!=r.y1-r.y0+1 || bounds.h!=r.objectHeight) throw Exception("Civic facility dimensions changed: " .. r.role);
-			// if( ground+1+bounds.h>bw.h) throw Exception("Civic facility is too tall: " .. r.role);
-			// for(local dz=0;dz<bounds.d;dz++)for(local dx=0;dx<bounds.w;dx++){
-			// 	if((dst[x+dx+(z+dz)*bw.w]>>>16)!=ground) throw Exception("Civic facility ground is uneven: " .. r.role);
-			// 	for(local dy=1;dy<=bounds.h;dy++) if(bw.blockat(x+dx,ground+dy,z+dz)) throw Exception("Civic facility is obstructed: " .. r.role);
-			// }
-			
 			local cxz = regionCenter( r, obj, bw);
 			placePaletteObject( bw, obj, [cxz[0], ground+1, cxz[1]] );
-			// bw.placeFreeBlock(paletteFreeBlock(value,r.rotation,[x-bounds.x,ground+1-bounds.y,z-bounds.z]));
-
-			// facilities.push({role:r.role,objectType:fb.fbtype,objectVariant:fb.fbparam&0x3ff,rotation:r.rotation,x:x,y:ground+1,z:z,width:bounds.w,depth:bounds.d,height:bounds.h});
 		}
-		// if(!center || !length(facilities) || length(mayors)!=(assetPlan.countryWealth>=2.0?1:0)) throw Exception("Settlement civic centre or mayor residence is incomplete");
-		// foreach(p in facilities){
-		// 	// Query only this reserved plot. Enumerating the whole forest also
-		// 	// collects thousands of unrelated tree objects in the native engine.
-		// 	local objects=bw.collectFreeBlocks(IRect3D(p.x,p.y,p.z,p.width,p.height,p.depth),[]);
-		// 	local found=false;
-		// 	foreach(actual in objects){local b=actual.br;
-		// 		if(actual.fbtype==p.objectType && (actual.fbparam&0x3ff)==p.objectVariant && b.x==p.x && b.y==p.y && b.z==p.z && b.w==p.width && b.d==p.depth && b.h==p.height){found=true;break;}
-		// 	}
-		// 	if(!found)throw Exception("Civic facility missing from the final world: " .. p.role);
-		// }
-		// saveDiagnostic("last_settlement_civic.json",{seed:assetPlan.seed,type:assetPlan.type,wealth:assetPlan.countryWealth,center:center,mayors:mayors,facilities:facilities,finalWorldChecked:true});
 	}
 
 	function decorateSettlement( bw){
@@ -2058,21 +2118,23 @@ class MapGenerator
 		}
 		local radius = Math.iceil( Math.max( conifer.br.w, conifer.br.d)/2.0);
 		for( local z=radius;z<d-radius;z++) for( local x=radius;x<w-radius;x++){
-			local b = biomes[(d-1-z)*w+x], y = dst[z*w+x]>>>16;
-			local dry=b==DESERT || assetPlan.settlementSite=="oasis";
-			local wooded=b==FOREST || b==TOWN_TREES || assetPlan.settlementSite=="forest";
-			local rocky=b==TOWN_CLIFF;
-			local natural=b==PLAIN || b==DESERT || b==FOREST || (b==TOWN_TREES && !oasis) || rocky;
+			local b = bio[z*w+x], y = dst[z*w+x]>>>16;
+			local dry=b==DESERT || oasis;// || b==DESERTHILL;
+			local wooded= b==FOREST || b==TOWN_TREES || assetPlan.settlementSite=="forest" || b==HILL;
+			local rocky= b==TOWN_CLIFF;
+			local natural= b==PLAIN || b==DESERT || b==FOREST || (b==TOWN_TREES && !oasis) || rocky || b==HILL || b==DESERTHILL;
 			if( !natural || flowerCells.get(x,z) || occupied.get(x,z)) continue;
 			if( assetPlan["shoreCuts"] && assetPlan.shoreCuts[(d-1-z)*w+x]>0) continue;
-			if( (dry || wooded || rocky) && rnd( 1.0)<density){
+			local dens = density * ((dry|rocky) ? 0.2 : 1.0);
+			if( b==HILL || b==DESERTHILL) dens *= 0.25;
+			if( (dry || wooded || rocky) && rnd( 1.0)<dens){
 				local model=dry ? cactus : (rocky ? rock : conifer);
 				local br=model.br;
 				local x0=x-br.w/2, z0=z-br.d/2;
 				if( x0<0 || z0<0 || x0+br.w>w || z0+br.d>d || y+br.h>=bw.h) continue;
 				local clear = true;
 				for( local zz=z0;zz<z0+br.d && clear;zz++) for( local xx=x0;xx<x0+br.w;xx++){
-					if( biomes[(d-1-zz)*w+xx] != b || occupied.get(xx,zz) || flowerCells.get(xx,zz) || (dst[zz*w+xx]>>>16)!=y){ clear=false; break; }
+					if( occupied.get(xx,zz) || flowerCells.get(xx,zz) || (dst[zz*w+xx]>>>16)!=y){ clear=false; break; }
 					for( local dy=1;dy<=br.h && clear;dy++) if(bw.blockat(xx,y+dy,zz)) clear=false;
 				}
 				if( clear){

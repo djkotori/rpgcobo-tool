@@ -437,9 +437,10 @@ class RPGStage
 		//
 		local vis = stat.statmap["playervisible"] ?? true;
 		old?.kill();
+		local action = old["mainaction"];
 		player3d = RPG3DObject.create3DObject( pc.data);
 		player3d.rpgobj = pc;
-		player3d.mainaction = PlayerMoveAction();
+		player3d.mainaction = action || PlayerMoveAction();
 		player3d.mainaction.setPlayer3D( player3d);
 		player3d.setVisible( vis);
 		scn.addObject( player3d);

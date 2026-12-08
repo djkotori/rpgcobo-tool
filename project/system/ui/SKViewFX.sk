@@ -1048,12 +1048,13 @@ class SKViewWaveFX extends SKViewFX
 		pass[0].miscmat = Matrix();
 	}
 	
-	function prepare( t0, t1, orgtex){
+	function prepare( t0, t1, orgtex, bnd){
 		local m = pass[0].miscmat, pw = power/255.0;
 		local asp = (t0.width+0.0) / t0.height;
 		local fuv = Math.clamp( 1.0/uvscale, 0.0, 1000.0);
-		m.set( time, power/asp, power, fuv/asp,
-			fuv,0,0,0,
+		local su = bnd.w / t0.width, sv = bnd.h / t0.height;
+		m.set( time, power/asp, power, fuv/asp*su,
+			fuv*sv,0,0,0,
 			0,0,0,0,
 			0,0,0,0);
 	}

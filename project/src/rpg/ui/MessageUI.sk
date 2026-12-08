@@ -163,8 +163,8 @@ RPGSystem.ui ..
 	
 	props = [
 		{ pid="op", lbl="$T.lbl_operation", type=LIST, list=oplist, refresh=true }
-		{ pid="text", lbl="$T.lbl_text", type=MESSAGE, variable=true, hide=@( pl) !!pl.getParam( "op"), cnt="cnt6.ui" },
-		{ pid="height", lbl="$T.lbl_size", type=LIST, variable=true, list=[
+		{ pid="text", lbl="$T.lbl_text", type=MESSAGE, variable=1, hide=@( pl) !!pl.getParam( "op"), cnt="cnt6v.ui" },
+		{ pid="height", lbl="$T.lbl_size", type=LIST, variable=1, list=[
 			{lbl="$T.size_s", val=0},
 			{lbl="$T.size_m", val=1},
 			{lbl="$T.size_l", val=2}
@@ -235,7 +235,7 @@ RPGSystem.ui ..
 	icon = "\ue625"
 	
 	props = [
-		{ pid="text", lbl="$T.lbl_text", type=MESSAGE, variable=true, defval="*message_log*" },
+		{ pid="text", lbl="$T.lbl_text", type=MESSAGE, variable=1, defval="*message_log*" },
 	],
 	
 	defval = {
@@ -246,6 +246,55 @@ RPGSystem.ui ..
 	uifunc = @( t) showLogMessage( this, t),
 };
 
+
+local who2list = [
+	{ lbl="$T.who_player", val=1 }
+	{ lbl="$T.who_event", val=2 }
+]
+
+//	キャラの3D座標上にポップアップするメッセージ。同時にいくつも出せる？
+//	
+RPGSystem.ui ..
+{
+	key = "message_pop"
+	lbl = "$T.ui_message_pop"
+	type = "message"			//	mainmanu, submenu, choose, dialog, message, info, debug, misc, 
+	icon = "\ue625"
+	
+	props = [
+		{ pid="op", lbl="$T.lbl_operation", type=LIST, list=oplist, refresh=true }
+		{ pid="who", lbl="$T.lbl_who", type=LIST, list=who2list, variable=1, refresh=true, varbits=1|2|4|8 }
+		{ pid="text", lbl="$T.lbl_text", type=MESSAGE, variable=1, hide=@( pl) !!pl.getParam( "op"), cnt="cnt6v.ui" },
+		{ pid="uiclose", lbl="$T.uiclose", type=LIST, list=RPGProperties.uicloselist, hide=@( pl) !!pl.getParam( "op") },
+		previewprop,
+	],
+	
+	defval = {
+		op = null,
+		uipath = "message_pop.ui",
+		text = "*message_pop*",
+		pos = {},	//	中心
+		who = 2,
+		uiclose = 1,
+	},
+
+	//	3D上に表示するために手動でview生成。。。
+	uifunc = @( t){
+		if( !t["rp3d"]) return;	//	RPGEvent.showUI参照。。。
+		local v = ::loadSKView( ::RPGMain.getUIResource( t["uipath"]));
+		local msgtxt = (::[t["msgcls"]]||MessageText) ( t.text, t);	//	MessageText, StoryText, ...
+		local text = v.findChild( "text");
+		text.setText( msgtxt);
+		local d = v.computeSizeDelta();
+		if( d.y != 0.0 || d.x < 0.0){
+			d.y = Math.min( d.y, 72);
+			v.stretchSize( v.bnd.w+Math.min( 0.0, d.x), v.bnd.h+d.y);
+		}
+		t.rp3d.popupView( v);
+		msgtxt.run( text);	//	表示済むまでブロック！
+		return v;	//	viewを返すとクローズタイミングを指定できる
+	},
+};
 
 
 
@@ -387,6 +436,16 @@ class MessageText extends RichText
 				sp.muteg = 64;	//	chはmutegでOK
 				::soundmanager.muteGroup( sp);	//	ミュート処理
 				sp.play();
+			}
+		}else
+		if( tag.startsWith( "AN ")){	//	アニメーション。 AN stand
+			local a = tag.split( " ");
+			local anid = a[1];
+			if( rp3d){
+				local al = rp3d.anime2( {id=anid});
+				if( al && !al["loop"]){
+					al.locked = @() al.animating;	//	非ループのアニメはアニメーション中はロック。終了したらロック解除
+				}
 			}
 		}
 	}

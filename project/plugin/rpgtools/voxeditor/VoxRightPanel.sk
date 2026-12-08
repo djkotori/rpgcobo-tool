@@ -9,7 +9,10 @@ function getMaterialTex( i){
 	if( cache[i]) return cache[i];
 	local imgpreview = #BlockImagePreview( 128, 128);
 	local vd = #VoxelData( 16, 16, 16);
-	vd.clear( 0x999999 | (i<<24));
+	local mtl = ::conf._resource.renderset.voxmtls[i];
+	local col = int( ( mtl["preview"] || "#999999").substring( 1), 16);
+	col = (col>>16) | (col&0xff00) | ((col&0xff)<<16);
+	vd.clear( col | (i<<24));
 	suspend();
 	return cache[i] <- imgpreview.getVoxelDataImage( vd);
 }

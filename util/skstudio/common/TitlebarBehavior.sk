@@ -170,7 +170,8 @@ class TitlebarBehavior
 		local pp = menupopup = MenuPopup( ::loadSKView( MenuPopup.POPUPUIPATH));
 		pp.rootmenu = pp;		//	rootmenuは自身
 		pp.itemuidata = ::getResourceContent( "/skstudio/ui/parts/menuitem.ui").rootdata;
-		pp.setMenu( mv.ref.submenu);
+		pp.setMenu( fget( mv.ref, "submenu"));
+		pp.view.ref = mv["ref"];
 		newthread().start( @(){
 			pp.show( ::rootview.findChild( "menulayer"), mv);
 			if( menupopup == pp) menupopup = null;
@@ -199,7 +200,7 @@ class TitlebarBehavior
 			local mpop = menupopup; menupopup = null;
 			if( mpop){
 				mpop.close();
-				if( mpop.menus == mv["ref"]["submenu"]){
+				if( mpop.view.ref == mv["ref"]){
 					e.consume();
 					break;
 				}

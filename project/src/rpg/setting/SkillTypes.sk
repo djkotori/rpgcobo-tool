@@ -598,6 +598,13 @@ function menuMacroSkillFunc( skill, src, dsts){
 	return success;
 }
 
+//	メニューでスクリプトスキルを発動した時のメソッド。
+function menuFuncSkillFunc( skill, src, dsts){
+	local success = false;
+	local fn = skill["func_menu"];
+	if( fn) success = fn( skill, src, dsts);
+	return success;
+}
 
 
 
@@ -826,4 +833,19 @@ RPGSystem.skilltype .. {
 		endactprop,
 		acttestprop,
 	]
+}
+
+//	任意のスクリプト実行
+//	システム的に特殊な処理を行う場合にこれを使用する。エディターからは直接編集できない。
+//	
+RPGSystem.skilltype .. {
+	key = "func"
+	lbl = "$T.skilltype_func"
+	hide = true
+
+	battlefunc = SkillCommand.funcSkillFunc
+	menufunc = menuFuncSkillFunc	//	
+	forecast = @() 1.0	//	効果を予測することはできない。。。
+
+	props = []
 }

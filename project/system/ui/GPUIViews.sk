@@ -1965,6 +1965,17 @@ class GPUITextEdit extends SKNestableView
 		}
 	}
 
+	function insertText( txt){
+		if( useedit()){
+			textedit?.insertText( txt);
+			text = textedit.getText();
+		}else
+		if( editlabel){
+			// setText( (text||"") + txt);	//	mm
+		}
+		updateDefLabelVisible();
+	}
+
 	//	
 	function getText(){
 		return text || "";	//	setText( null)は良いがgetText()でnullを返すのはまずい

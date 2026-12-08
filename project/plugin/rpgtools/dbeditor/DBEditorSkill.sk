@@ -53,7 +53,7 @@ local stproptmpl = {
 	lbl = "$T.skilltype"
 	cnt = "cnt8.ui"
 	type = LIST
-	list = @() ::RPGSystem.skilltype._list.map( @( v) ({ lbl=v.lbl, val=v.key}))
+	list = @() ::RPGSystem.skilltype._list.map( @( v) v["hide"] ? undefined : ({ lbl=v.lbl, val=v.key}))
 	defval = @() ::RPGSystem.skilltype._list[0].key
 	refresh = true
 

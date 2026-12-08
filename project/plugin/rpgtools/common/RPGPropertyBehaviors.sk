@@ -946,7 +946,8 @@ class PropertyBehaviors.Requirements extends PropertyBehavior
 	static uipath = srcdir .. "/ui/prop_reqchks.ui"
 
 	static menuitems = [
-		{ lbl="$T.lbl_reqnum = 0", val=0 },
+		{ lbl="$T.lbl_alwaysfail", icon="\ue033" val=false },
+		{ lbl="$T.lbl_alwayspass", icon="\ue86c", val=0 },
 		{ lbl="$T.lbl_reqnum = 1", val=1 },
 		{ lbl="$T.lbl_reqnum = 2", val=2 },
 		{ lbl="$T.lbl_reqnum = 3", val=3 },
@@ -965,7 +966,7 @@ class PropertyBehaviors.Requirements extends PropertyBehavior
 	noreqs = null;
 	h0 = 0;
 
-	reqs = null;
+	reqs = null;		//	array | false
 
 	function init(){
 		reqlist = view.findChild( "reqlist");
@@ -981,9 +982,19 @@ class PropertyBehaviors.Requirements extends PropertyBehavior
 	}
 	
 	function setParam( v){
+		if( v == false){
+			reqs = false;
+			noreqs.setVisible( true);
+			noreqs.setValue( "noreqlbl", "$T.lbl_alwaysfail");
+			reqlist.setVisible( false);
+			reqlist.setRowCount( 0);
+			cnt.stretchSize( cnt.bnd.w, h0);
+			return;
+		}
 		reqs = deepclone( v) || [];
 		if( !length( reqs)){
 			noreqs.setVisible( true);
+			noreqs.setValue( "noreqlbl", "$T.lbl_alwayspass");
 			reqlist.setVisible( false);
 			reqlist.setRowCount( 0);
 			cnt.stretchSize( cnt.bnd.w, h0);
@@ -1063,16 +1074,20 @@ class PropertyBehaviors.Requirements extends PropertyBehavior
 	}
 
 	function menuSelected( e, mi){
-		local n = mi["val"] || 0;
-		if( n == length( reqs)) return;
-		local a = (clone reqs) || []; a.resize( n);
-		foreach( i, v in a){
-			if( !v){
-				local v = (prop["varbits"]??1)&1 ? "W" : prop["varbits"]&2 ? "A" : "G000";
-				a[i] = { lvar=v, op="==", rvar=true, }
+		local n = mi["val"];
+		if( n == (typeof(reqs)==SS_ARRAY ? length( reqs) : reqs)) return;
+		if( n == false){
+			setParam( false);
+		}else{
+			local a = (clone reqs) || []; a.resize( n);
+			foreach( i, v in a){
+				if( !v){
+					local v = (prop["varbits"]??1)&1 ? "W" : prop["varbits"]&2 ? "A" : "G000";
+					a[i] = { lvar=v, op="==", rvar=true, }
+				}
 			}
+			setParam( a);
 		}
-		setParam( a);
 		postActionEvent( true);
 	}
 }
@@ -1607,10 +1622,13 @@ class PropertyBehaviors.Message extends PropertyBehavior
 			{ id="textrun", lbl="${T.lbl_speed} =", val="[=]", func=ctxfunc},
 			{ id="textrun", lbl="${T.lbl_speed} <", val="[<]", func=ctxfunc},
 		];
+		local anilist = RPG3DObject.animelistmap.leg2.map( @( v)+{ id="anime", icon=v["icon"] lbl="$T.anim_"..v.id, val=v, func=ctxfunc });
+		
 		local actions = [
 			{ id="action", lbl="$T.lbl_effect", icon="\ue3e7" restype="efx", func=ctxfunc},
 			{ id="action", lbl="$T.lbl_sound", icon="\ue7f4", restype="snd", func=ctxfunc},
 			{ id="voice", lbl="$T.lbl_voice", icon="\ue029", func=ctxfunc},
+			{ id="anime", lbl="$T.lbl_anime", icon="\ue566", submenu=anilist},
 		];
 		//
 		local a = [
@@ -1661,19 +1679,26 @@ class PropertyBehaviors.Message extends PropertyBehavior
 		case "size":
 		case "color":
 		case "textrun":
-			edit.textedit.insertText( mi.val);
+			edit.insertText( mi.val);
+			postActionEvent( true);
 			break;
 		case "action":
 			local ret = ResourceSelectDialog.run( null, {restype=mi.restype});
 			if( ret){
-				edit.textedit.insertText( "[%S]" % ret);
+				edit.insertText( "[%S]" % ret);
+				postActionEvent( true);
 			}
 			break;
 		case "voice":
 			local ret = PropertyEditPopup.run( null, voicepropdef, {voiceid="VA000", voicekey="BTL_BEGIN1"});
 			if( ret){
-				edit.textedit.insertText( "[%S %S]" % (ret.voiceid, ret.voicekey));
+				edit.insertText( "[%S %S]" % (ret.voiceid, ret.voicekey));
+				postActionEvent( true);
 			}
+			break;
+		case "anime":
+			edit.insertText( "[AN %S]" % mi.val.id);
+			postActionEvent( true);
 			break;
 		case "dataname":
 		case "dataiconname":
@@ -1681,13 +1706,14 @@ class PropertyBehaviors.Message extends PropertyBehavior
 			if( ret){
 				local d = ::rpgdata[ret];
 				local v = mi.id=="dataiconname" ? (d["icon"]??"")..d.name : d.name;
-				edit.textedit.insertText( v);
+				edit.insertText( v);
+				postActionEvent( true);
 			}
 			break;
 		default:
 			local v = mi["val"];
 			if( v[0]=='['){
-				edit.textedit.insertText( v);
+				edit.insertText( v);
 				postActionEvent( true);
 			}
 			break;

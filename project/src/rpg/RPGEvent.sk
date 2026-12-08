@@ -1070,6 +1070,8 @@ class RPGStageEventRunner extends RPGEventRunner
 	
 	spawnandran = false;		//	スポーン後にイベントが実行したか。     ※※保存しないといけない => 保存はなし。ロード時にも実行される
 	
+	listeners = null;			//	{trg:cmd} 並列イベントの実行中に登録されるリスナーのリスト。トリガーされる。
+	
 	constructor( ei, ed, stg, evr){
 		evid = ei;
 		data = ed;
@@ -1143,6 +1145,22 @@ class RPGStageEventRunner extends RPGEventRunner
 
 	function update( dt){
 		thread?.wakeup( dt);
+		updateListeners( dt);
+	}
+
+	//	リスナー処理。これrunCommandBlock内でしかちゃんとジャンプしないなー
+	function updateListeners( dt){
+		if( listeners && thread && !stage["mainevent"]){
+			foreach( l in listeners){
+				if( eventTriggerCheck( l.trg)){
+					local p = pagelist[l.page];
+					setPage( p);
+					thread.wakeupThrow( { jumpfunc = RPGEventCompiler().compile( p.cmdblock) });
+					break;
+				}
+				if( (l.time-=dt) <= 0) removei;	//	時間切れ
+			}
+		}
 	}
 
 	//	
@@ -1179,6 +1197,7 @@ class RPGStageEventRunner extends RPGEventRunner
 		page = p;
 		trgcooltime = 0;
 		trgdisable = false;
+		listeners = null;
 		if( rp3d && p["standani"]){
 			local pani = p.standani;
 			if( isnew) pani = { ...pani, part=AnimationPart.EN};	//	登場時にはアニメーションの最後のフレームを再生。ただし、ループ時は無視される。
@@ -1226,9 +1245,10 @@ class RPGStageEventRunner extends RPGEventRunner
 			local p = selectPage();
 			if( p != page) setPage( p);
 			if( p){
+				local trg = fget( page, "trigger", page, data);
 				if( trgcooltime) trgcooltime=Math.max( trgcooltime-dt, 0);
-				if( trgdisable) trgdisable=eventTriggerCheck();
-				if( eventTriggerable() && eventTriggerCheck()){
+				if( trgdisable) trgdisable=eventTriggerCheck( trg);
+				if( eventTriggerable() && eventTriggerCheck( trg)){
 					// trgdisable = true;
 					return run_running();
 				}
@@ -1383,11 +1403,10 @@ class RPGStageEventRunner extends RPGEventRunner
 	}
 
 	//	イベントを実行状態に出来るかチェックする。
-	function eventTriggerCheck(){
+	function eventTriggerCheck( trg){
 		if( !stage) return false;
 		if( rp3d && rp3d.timescale <= 0.001) return false;	//	フリーズ中はトリガーしない
 		local p = stage.player3d, pr = p.gbnd, e = rp3d, er = e.gbnd;
-		local trg = fget( page, "trigger", page, data);
 		switch( trg){
 		case 0:	//	なし
 			return false;
@@ -1443,6 +1462,12 @@ class RPGStageEventRunner extends RPGEventRunner
 			setPage( p);	//	run_running内でも強制的にページ切り替え！
 			throw { jumpfunc = RPGEventCompiler().compile( p.cmdblock) };
 		}
+	}
+
+	//	リスナーを追加する。cmdにはtrg, page, timeなどが含まれる。
+	function listenTrigger( cmd){
+		if( !listeners) listeners = [];
+		listeners[cmd.trigger] <- clone cmd;
 	}
 
 	//	

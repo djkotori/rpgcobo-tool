@@ -340,6 +340,19 @@
 	"charavox_enemy"					: {"ja":"エネミーキャラ", "en":"Enemy Chara"}
 	"charavox_box"						: {"ja":"ボックス", "en":"Box"}
 	"charavox_animal"					: {"ja":"動物キャラ", "en":"Animal Chara"}
+
+	//	マップアセットタグ（建物専用）
+	"assettag0"							: {"ja":"民家", "en":"House"}
+	"assettag1"							: {"ja":"アパート", "en":"Apartment"}
+	"assettag2"							: {"ja":"商店", "en":"Shop"}
+	"assettag3"							: {"ja":"倉庫", "en":"Warehouse"}
+	"assettag4"							: {"ja":"教会", "en":"Church"}
+	"assettag5"							: {"ja":"館", "en":"Mansion"}
+	"assettag6"							: {"ja":"ホテル", "en":"Hotel"}
+	"assettag7"							: {"ja":"酒場", "en":"Tavern"}
+	"assettag8"							: {"ja":"病院", "en":"Hospital"}
+	"assettag15"						: {"ja":"その他の建物", "en":"Other Building"}
+
 	
 	//	リバーブ
 	"reverb"							: {"ja":"リバーブ", "en":"Reverb"}
@@ -467,6 +480,7 @@
 	"cmd_inputui_valset"				: {"ja":"詳細を代入", "en":"Set struct to"}
 	"cmd_focusui"						: {"ja":"UIフォーカスを移動", "en":"Move UI Focus"}
 	"cmd_lockui"						: {"ja":"UI操作のロック", "en":"Lock UI"}
+	"cmd_listentrigger"					: {"ja":"トリガーを受付", "en":"Listen Trigger"}
 	
 	"cmd_mapmove"						: {"ja":"マップの移動", "en":"Move Map"}
 	"cmd_mapasset"						: {"ja":"マップアセットの配置", "en":"Place Map Asset"}
@@ -539,6 +553,7 @@
 	"cmd_inputui_tips"					: {"ja":"入力されたUIからのイベントを取得します。", "en":""}
 	"cmd_focusui_tips"					: {"ja":"指定した場所にUIのカーソルを移動します。", "en":""}
 	"cmd_lockui_tips"					: {"ja":"UIの操作を出来なくします。", "en":""}
+	"cmd_listentrigger_tips"			: {"ja":"調べる操作等のでトリガーを受けると指定のページにジャンプします。並列実行のイベントと組み合わせられます。", "en":""}
 	
 	"cmd_mapmove_tips"					: {"ja":"マップの移動をします。", "en":""}
 	"cmd_mapasset_tips"					: {"ja":"マップアセットを配置してステージの形状を変化させます。", "en":""}
@@ -705,6 +720,7 @@
 	"storetype1"						: {"ja":"スキルグループ", "en":"Skill Group"}
 	"storetype2"						: {"ja":"ランダム宝箱", "en":"Random Treasure"}
 	"storetype3"						: {"ja":"選択肢", "en":"Choices"}
+	"storetype4"						: {"ja":"エンカウントグループ", "en":"Encounter Group"}
 
 	//	スキルフラグ
 	"skillflag"							: {"ja":"スキルフラグ", "en":"Skill Flags"}
@@ -1191,6 +1207,9 @@
 	"lbl_editcmd"						: {"ja":"コマンド編集", "en":"Edit Command"}
 	"lbl_reqs"							: {"ja":"条件", "en":"Requirements"}
 	"lbl_noreq"							: {"ja":"条件なし", "en":"None"}
+	"lbl_noreqset"						: {"ja":"条件は設定されていません", "en":"No Requirements Set"}
+	"lbl_alwayspass"					: {"ja":"いつも有効", "en":"Always Passes"}
+	"lbl_alwaysfail"					: {"ja":"いつも無効", "en":"Always Fails"}
 	"lbl_appearreqs"					: {"ja":"登場条件", "en":"Requirements to appear"}
 	"lbl_pagememo"						: {"ja":"ページのメモ", "en":"Page Memo"}
 	"lbl_searchtext"					: {"ja":"調べるテキスト", "en":"Search Text"}
@@ -1477,11 +1496,13 @@
 	"editor_map_tool_event"				: {"ja":"イベントツール", "en":"Event Tool"}
 
 	"lbl_mapgen"						: {"ja":"マップ自動生成", "en":"Generate Map"}
+	"lbl_mapgenerator"					: {"ja":"マップジェネレータ", "en":"Map Generator"}
 	"lbl_mapimggen"						: {"ja":"マップ画像生成", "en":"Generate Image"}
 	"lbl_encountgroup"					: {"ja":"エンカウントグループ", "en":"Encounting Group"}
 	"lbl_battletest"					: {"ja":"バトルのテスト", "en":"Battle Test"}
 	"lbl_encountarea"					: {"ja":"エンカウントの範囲", "en":"Encounting Area"}
 	"lbl_selmode"						: {"ja":"選択モード", "en":"Selecting mode"}
+	"lbl_buildings"						: {"ja":"建物", "en":"Buildings"}
 	"lbl_mapprops"						: {"ja":"マップのプロパティ", "en":"Map Properties"}
 	"lbl_copyfrommap"					: {"ja":"別マップからコピー", "en":"Copy from another map"}
 	"pop_mapcopied"						: {"ja":"マップがコピーされました", "en":"Map was copied"}
@@ -1729,6 +1750,7 @@
 	"ui_message_talk"					: {"ja":"会話メッセージ", "en":"Talk Message"}
 	"ui_message_talk_pic"				: {"ja":"会話メッセージ(ピクチャ)", "en":"Talk Message(Pic)"}
 	"ui_message_big"					: {"ja":"大画面メッセージ", "en":"Big Message"}
+	"ui_message_pop"					: {"ja":"ポップメッセージ", "en":"Popup Message"}
 	"ui_message_log"					: {"ja":"ログメッセージ", "en":"Log Message"}
 	//	misc
 	"ui_misc_waitclick"					: {"ja":"クリック待ち", "en":"Wait for Click"}

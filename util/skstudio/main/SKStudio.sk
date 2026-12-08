@@ -830,8 +830,8 @@ class SKStudio extends SKView
 				m.modkey <- _getmodkey;	//	破壊的操作！！！！！！
 			}
 		}
-		//	サブメニューにも再帰的に
-		local ma = fget( m, "submenu");
+		//	サブメニューにも再帰的に。ただし、closureで動的に作られるメニューは対象外
+		local ma = m["submenu"];// fget( m, "submenu");
 		foreach( sm in ma) _addmenuuid( sm);
 	}
 
@@ -853,6 +853,7 @@ class SKStudio extends SKView
 				local where = m["where"];
 				if( !where || where.contains( e.uid)) _addeditormenu( menulist, m);
 			}
+			menulist.sort( @( v) (v["order"]||(menulist.indexOf( v)*10)));
 		}
 	}
 

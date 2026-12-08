@@ -63,12 +63,14 @@ local bluron(){
 	if( !::rpgstage.startMacro( "X001", false, {W=true, X=false, Y=false, Z=false})){
 		::rpgstage.screenfx.screenEffectOn( { sfxid="raster0", pow=6, color=0xaaaaaaff, time=200});
 	}
+	::rpgstage.view3d.renderer.lightweight = true;	//	※blurが完了したときにtrueにするべき
 }
 
 local bluroff(){
 	if( !::rpgstage.startMacro( "X001", false, {W=false, X=false, Y=false, Z=false})){
 		::rpgstage.screenfx.screenEffectOff( { sfxbits=2, time=400});
 	}
+	::rpgstage.view3d.renderer.lightweight = false;
 }
 
 local showMainMenuUI( prms){
@@ -157,6 +159,7 @@ BACK_TO_CHARASEL:
 	}
 	//	各サブメニューに移動。この際メインメニューは一度非表示にする。
 	if( !menuitem["ui"]["nochange_menuui"]){
+		local _memberlist = clone ::rpgstat.members;
 		view.action( "hide");	//.waitAction();
 		local ret = RPGMain.showUI({
 			key = menuitem.key,			//	key指定をするとRPGSystem.uiに登録されたUIが表示される
@@ -171,6 +174,9 @@ BACK_TO_CHARASEL:
 		view.action( "show");
 		view.waitAction();
 		view.focusTo( ~menuptr);
+		if( _memberlist <> ::rpgstat.members){	//	メンバーリストが変更されていた場合はUIを更新。隊列などのメニュー
+			view.setValue( "memberlist", ::rpgstat.members.map( ::bindMemberList));
+		}
 		goto BACK_TO_MENUSEL;
 	}else{	//	特殊メニュー。隊列のように選択したキャラで直接ダイアログ出したり、それすらしない場合。メインメニューは消えない
 		local ret = RPGMain.showUI({
@@ -423,7 +429,7 @@ RPGSystem.ui ..
 	function uifunc( prms){
 		local src = ::rpgstat.playermap[prms["playerid"]];	//	使用者
 		local toitem( v, i){
-			local disable = src.isSkillSealed( i);
+			local disable = src.isSkillSealed( i) || !src.canConsumeForSkill( v) || !src.isCommandable();
 			return {
 				lbl=(v.icon..v.name), rlbl=rtf( RPGSystem.getSkillListInfo( src, v)), id=i,
 				item={ icon=v.icon, name=v.name, data=v, dataid=i}, disable=disable, grayout=disable?"on":"off",

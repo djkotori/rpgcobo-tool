@@ -49,7 +49,7 @@ class PlayerMoveAction
 	
 	function setPlayer3D( p, c=null){
 		rp3d = p;
-		ctr = c || PlayerMoveController();
+		ctr = c || ctr || PlayerMoveController();
 	}
 	
 	static function climbvec( cdir){
@@ -122,6 +122,7 @@ class PlayerMoveAction
 					RPGMain.showUI( { key="menu_main", bluron=true});		//	このメソッドはメニューを閉じるまでブロックする。
 					rpgstage.mainevent = null;
 					rpgstage.setTimeScale( 1.0);
+					rpgstage.changePlayer3D( null);
 				}, this);
 			}
 			break;

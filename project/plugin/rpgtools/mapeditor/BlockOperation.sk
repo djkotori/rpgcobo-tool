@@ -655,6 +655,7 @@ class BlockOperation
 				undoop[0] <- @(){ _bw.bmp.set( x, z, b); }
 			}
 		}
+		if( redoop[0] && !bw.bmp) bw.bmp = Bitmap( bw.w, bw.d);
 		return length( redoop);
 	}
 

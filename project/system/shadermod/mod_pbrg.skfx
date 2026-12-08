@@ -2,24 +2,13 @@ declare mod_pbrg;
 
 /*
 	f0 : R, G, B, gsel
-	u1 : N23(11,11,1) P5 M4
+	u1 : N23(12,11 Lambert) R6 M3
 	u2 : P32 ↓
 */
 //	0 STANDARD  : metal6 ao8 emit8 push8(u1+)
 //	1 DECAL     : 									//	no params
-//	2 SSS       : metal6 tint18 tick6				//	tint=rgb666 thickness?
-//	3 SHEEN     : metal6 tint18 srough6				//	
-//	4 CLEARCOAT : metal6 nxy19 amt3 crough4		 	//	nxy:内部のn(9,9,1)。※nにはclearcoat外部のnが入る。
-//	5 TRANSPAR  : metal6 refr8 ior8					//	
-//	6 ANISOTRO  : metal6 rot15 amt5					//	rot=(0,1,0)を基準にhpp回転を5bitずつ
-//	7 CLOTH     : --------
-//	
-//	N = dot( uvec3( n*vec3(1023.0,1023.0,0.9999)+vec3(1024.0,1024.0,1.0)), uvec3( 1, 2048, 2048*2048))
-//	
-//	un = (uvec3( N)>>uvec3( 0, 11, 22)) & uvec3( 2047, 2047, 1);
-//	n.xy = vec2( un.xy) * (1.0/1023.0) - 0.5
-//	n.z = sqrt( 1.0-dot( n.xy, n.xy)) * float( un.z*2-1);
-//	
+//	2 SSS       : metal6 tint18 amount6				//	tint=rgb666
+//	3 WATER     : metal6 scale6 normal6 ssr6 speed6
 
 param g
 {
@@ -53,9 +42,11 @@ param g
 fs packg
 {
 	highp uint packn( in highp vec3 n){
-		// highp uvec3 un = uvec3( n*vec3(1023.0,1023.0,0.9999)+vec3(1024.0,1024.0,1.0))<<uvec3(0,11,22); return un.x|un.y|un.z;
-		// return uint( dot( floor( n*vec3(1023.0,1023.0,0.9999)+vec3(1024.0,1024.0,1.0)), vec3( 1.0, 2048.0, 2048.0*2048.0)));
-		return uint( dot( floor( n*vec3(1023.4999,1023.4999,0.9999)+vec3(1023.4999,1023.4999,1.0)), vec3( 1.0, 2048.0, 2048.0*2048.0)));
+		highp vec2 enc = n.xy / sqrt( max( n.z*8.0+8.0, 1e-6)) + 0.5;
+		if( n.z < -0.999999) enc = vec2( 0.0, 0.5);
+		// highp uvec2 un = uvec2( clamp( floor( enc*vec2( 4095.5, 2047.5)), vec2( 0.0), vec2( 4095.0, 2047.0)));
+		highp uvec2 un = uvec2( clamp( enc, 0.0, 1.0)*vec2( 4095.5, 2047.5));
+		return un.x | (un.y<<12u);
 	}
 
 	void packg_error( const G g, out mediump vec4 f0, out highp uint u1, out highp uint u2){
@@ -89,11 +80,20 @@ fs packg
 		u2 = u.x|u.y|tint;
 	}
 
+	void packg_water( const G g, out mediump vec4 f0, out highp uint u1, out highp uint u2){
+		f0 = vec4( g.col.xyz, g.gsel);
+		highp uint r = uint( g.rough*63.5);
+		u1 = packn( g.n) | (3u<<29u) | (r<<23u);
+		highp uvec4 u = uvec4( g.mparam * 63.5) << uvec4( 18, 12, 6, 0);
+		u2 = u.x|u.y|u.z|u.w|(uint( g.metal*63.5)<<26u);
+	}
+
 	void packg_switch( const G g, out mediump vec4 f0, out highp uint u1, out highp uint u2){
 		switch( g.mtype){
 		case 0u: packg_standard( g, f0, u1, u2); break;
 		case 1u: packg_decal( g, f0, u1, u2); break;
 		case 2u: packg_subsurf( g, f0, u1, u2); break;
+		case 3u: packg_water( g, f0, u1, u2); break;
 		default: packg_error( g, f0, u1, u2); break;
 		}
 	}
@@ -118,9 +118,10 @@ fs unpackg
 	}
 
 	highp vec3 unpackn( highp uint u1){
-		const highp vec3 S = vec3( 1.0/1023.5, 1.0/1023.5, 1.0), T = -vec3( 1.0);
-		highp vec3 un = vec3( (uvec3( u1)>>uvec3( 0, 11, 21)) & uvec3( 2047, 2047, 2)) * S + T;
-		return vec3( un.xy, sqrt( clamp( 1.0-dot( un.xy, un.xy), 0.0, 1.0)) * un.z);
+		highp vec2 enc = vec2( float( u1&4095u)/4095.0, float( (u1>>12u)&2047u)/2047.0);
+		highp vec2 fenc = enc*4.0-2.0;
+		highp float f = dot( fenc, fenc);
+		return vec3( fenc*sqrt( max( 1.0-f*0.25, 0.0)), 1.0-f*0.5);
 	}
 
 	//	call first!!!!!
@@ -155,5 +156,10 @@ fs unpackg
 		highp vec3 tint = vec3( (uvec3( u2)>>uvec3( 0, 6, 12)) & 63u) * (1.0/63.0);
 		g.metal = f.x;
 		g.mparam = vec4( tint, f.y);
+	}
+
+	void unpackg_water( inout G g, const highp vec4 wvpp, const lowp vec4 f0, const highp uint u1, const highp uint u2){
+		g.metal = float( (u2>>26u)&63u) / 63.0;
+		g.mparam = vec4( (uvec4( u2)>>uvec4( 18, 12, 6, 0)) & 63u) / 63.0;
 	}
 }

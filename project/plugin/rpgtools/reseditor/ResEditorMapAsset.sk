@@ -13,6 +13,20 @@ local srcdir = dirname( callee().getSourceName());
 //	
 //	
 
+//	建物専用タグ？
+local assettaglist = [
+	{ lbl="$T.assettag0", icon="\uf373", val=0 },
+	{ lbl="$T.assettag1", icon="\uf395", val=1 },
+	{ lbl="$T.assettag2", icon="\uf371", val=2 },
+	{ lbl="$T.assettag3", icon="\uf38f", val=3 },
+	{ lbl="$T.assettag4", icon="\uf374", val=4 },
+	{ lbl="$T.assettag5", icon="\uf396", val=5 },
+	{ lbl="$T.assettag6", icon="\uf398", val=6 },
+	{ lbl="$T.assettag7", icon="\uf39a", val=7 },
+	{ lbl="$T.assettag8", icon="\uf393", val=8 },
+	{ lbl="$T.assettag15", icon="\uf823", val=15 },
+];
+
 //	
 class ResEditorMapAsset extends ResEditor
 {
@@ -23,6 +37,7 @@ class ResEditorMapAsset extends ResEditor
 		{ pid="group", lbl="$T.lbl_group", type=LIST, list=@() ::conf._resource.map_asset._meta.groups.map( @( v)(
 			{ lbl=v.name, icon=v.icon, val=v.id }
 		))}
+		{ pid="tags", lbl="$T.lbl_tags", type=CHECKBITS, list=assettaglist, defval=1, hide=@( pl) pl.getParam( "group")!=0 }
 		{ pid="plcoffs", lbl="$T.lbl_plcoffs", type=VEC3, range=(-16,16), defval=[0,0,0] },
 		{ pid="plcair", lbl="$T.lbl_plcair", type=BOOL, defval=false },
 		{ pid="eventuse", lbl="$T.lbl_eventuse", type=BOOL, defval=false },

@@ -211,7 +211,7 @@ class TurnBattleRunner extends BattleRunnerBase
 		//	
 		local cmditem = RPGMain.uiLoop( {
 			"action" : @( e){
-				if( e.item["cmddef"]){
+				if( e.item["cmddef"] && !e.item.cmddef.isDisabled( e.item.bcmd, pc)){
 					return e.item;
 				}else{
 					playSound( "SE002");

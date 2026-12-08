@@ -116,6 +116,7 @@ class SK3DRenderer
 	currenttarget = null;
 	displist = null;			//	main camera SK3DDisplayList
 	paused = false;				//	ポーズ状態なら3Dレンダリングをスキップできる。メインパスで各自判断
+	lightweight = false;		//	軽量レンダリングモード。trueにすると一部の高負荷処理を省略して高速化する。
 	
 	//	depth query
 	depthpb = null;				//	PixelBuffer

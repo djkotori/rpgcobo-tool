@@ -869,8 +869,8 @@ class RPG3DObject extends SK3DObject
 		local pos0 = Vector3D( pos), pos1 = Vector3D( t.target), first = ptr( true);
 		local xzvec = (pos1 - pos0).scale( 1, 0, 1);
 		local xzlen = xzvec.length();
-		local time = xzlen / t.spd * 1000.0, tptr = ptr( 0.0);
-		local y0 = pos0.y, y1 = pos1.y, a = -0.00001, v0 = _calcv0( y0, y1, a, time);
+		local time = t["time"] ?? xzlen / t.spd * 1000.0, tptr = ptr( 0.0);
+		local y0 = pos0.y, y1 = pos1.y, a = -0.00001 * (t["g"]??1.0), v0 = _calcv0( y0, y1, a, time);
 		xzvec.scale( 1.0 / xzlen);
 		return @( dt){
 			if( ~first){
@@ -1037,6 +1037,7 @@ class RPG3DObject extends SK3DObject
 				v = ::loadSKView( r);
 				local self = this, sh = plcscalemap[prms["place"]] ?? 0.0, offs = prms["offs"];
 				local fn(){
+					if( !self.alive || !self.scn){ v.removeFromParent(); return false; }
 					local r = self.projectBounds();
 					v.pos( r.x+(r.w>>1), r.y+(r.h*sh), 0).add( offs[0], offs[1], 0);
 					v.matdirty = true;
@@ -1064,6 +1065,23 @@ class RPG3DObject extends SK3DObject
 		}else{
 			v?.action( prms["op"]);
 		}
+	}
+
+	function popupView( v){
+		local parent = scn.ref;	//	SK3DView
+		local vname = "v_"..this;
+		local self = this, sh = 0.0, offs = [-v.bnd.w/2, -v.bnd.h, 0];
+		local fn(){
+			local r = self.projectBounds();
+			v.pos( r.x+(r.w>>1), r.y+(r.h*sh), 0).add( offs[0], offs[1], 0);
+			if( v.pos.y < 0.0) v.pos.y = 0.0;
+			v.matdirty = true;
+			return true;
+		};
+		v.addUpdateFunc( fn);	//	毎フレーム位置更新
+		v.name = vname;
+		parent.addChild( v);
+		v.action( "show");
 	}
 }
 

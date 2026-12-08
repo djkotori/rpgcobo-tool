@@ -11,6 +11,7 @@ param pbrlighting
 	uniform mediump sampler2D dfgtex <id=DFGTEX, WRAP_S=CLAMP, WRAP_T=CLAMP>;
 	uniform lowp sampler2D aotex <id=AOTEX, WRAP_S=CLAMP, WRAP_T=CLAMP, MIN_FILTER=NEAREST, MAG_FILTER=NEAREST>;
 	uniform lowp sampler2D ssstex <id=COLORTEX4, WRAP_S=CLAMP, WRAP_T=CLAMP, MIN_FILTER=LINEAR, MAG_FILTER=LINEAR>;
+	uniform lowp sampler2D wavetex <id=WAVETEX, MIN_FILTER=NEAREST, MAG_FILTER=LINEAR>;
 	
 	uniform highp mat4 dirlit <id=ENV1MAT>;
 	uniform highp mat3 invvmat3 <id=ENV4MAT>;
@@ -23,6 +24,9 @@ param pbrlighting
 	uniform highp vec4 fogp[6]<ID=FOGPARAMVEC>; 
 	uniform mediump vec4 upvec <id=UPVEC>;
 	
+	uniform highp float timer<ID=TIMER>;
+	uniform highp mat4 invvmat <id=ENV3MAT>;
+
 	struct Light {
 		mediump vec3 col;
 		highp vec3 l;			//	wv vec to light
@@ -68,12 +72,12 @@ fs pbrlighting
 		return atten;
 	}
 	
-	Light pointLight( const uint i, const G g, float mul, const vec4 sss) {
+	Light pointLight( const uint i, const G g, const vec4 sss) {
 		highp vec4 a = texelFetch( litprmtex, ivec2( 0, i), 0);
 		highp vec4 b = texelFetch( litprmtex, ivec2( 1, i), 0);
 		highp vec4 c = texelFetch( litprmtex, ivec2( 2, i), 0);
 		Light li;
-		li.col = a.xyz * (mul/* * dirlit[2].x*/);	//	exposure premulted
+		li.col = a.xyz;
 		li.wvp = b.xyz;
 		li.dir = c.xyz;
 		highp vec3 d = li.wvp - g.wvp;
@@ -199,17 +203,6 @@ fs pbrlighting
 
 	vec3 Irradiance_SphericalHarmonics( in vec3 n) {
 		n = invvmat3 * n;	//	n = world normal
-		// return max(
-		// 	iblsh[0]
-		// 	+ iblsh[1] * (n.y)
-		// 	+ iblsh[2] * (n.z)
-		// 	+ iblsh[3] * (n.x)
-		// 	+ iblsh[4] * (n.y * n.x)
-		// 	+ iblsh[5] * (n.y * n.z)
-		// 	+ iblsh[6] * (3.0 * n.z * n.z - 1.0)
-		// 	+ iblsh[7] * (n.z * n.x)
-		// 	+ iblsh[8] * (n.x * n.x - n.y * n.y)
-		// , 0.0);
 		return textureLod( ibltex, n, 6.0).xyz * (1.02 / 3.141592);
 	}
 	
@@ -278,25 +271,15 @@ fs pbrlighting
 	/////////////////////////////////////////////////////////////////////////////////
 	//	shading macros
 
-	#define DIRLIT( SHADING_FUNC, mul) SHADING_FUNC( g, dirLight( g, mul), Fd, Fr);
+	// #define DIRLIT( SHADING_FUNC, mul) SHADING_FUNC( g, dirLight( g, mul), Fd, Fr);
 
-	//	XXXXXXX TOOOOOOO slow with Angle compiler
-	// #define PNTLIT1( I, SHAD, mul) { mediump uint i = I; if( i==0u){ break; } else { SHAD( g, pointLight( i, g, mul), Fd, Fr); } }
-	// #define PNTLIT( SHAD, mul) \
-	// highp uvec2 u2 = texture( litidxtex, vec3( g.uv, g.wvp.z*dirlit[2].w+dirlit[3].w)).xy; \
-	// for(;;){ \
-	// 	PNTLIT1( u2[0]&1023u, SHAD, mul); PNTLIT1((u2[0]>>10u)&1023u, SHAD, mul); PNTLIT1( u2[0]>>20u, SHAD, mul); \
-	// 	PNTLIT1( u2[1]&1023u, SHAD, mul); PNTLIT1((u2[1]>>10u)&1023u, SHAD, mul); PNTLIT1( u2[1]>>20u, SHAD, mul); \
-	// 	break; \
-	// }
-
-	#define PNTLIT( SHAD, mul) \
+	#define PNTLIT( SHAD) \
 		highp uvec2 u2 = texture( litidxtex, vec3( g.uv, g.wvp.z*dirlit[2].w+dirlit[3].w)).xy; \
 		uint ids[6] = uint[6]( u2[0] & 1023u, (u2[0] >> 10u) & 1023u, u2[0] >> 20u, u2[1] & 1023u, (u2[1] >> 10u) & 1023u, u2[1] >> 20u ); \
 		for( int k = 0; k < 6; k++) { \
 			uint i = ids[k]; \
 			if( i == 0u) break; \
-			Light li = pointLight( i, g, mul, g.sss); \
+			Light li = pointLight( i, g, g.sss); \
 			SHAD( g, li, Fd, Fr); \
 		} \
 	
@@ -311,13 +294,19 @@ fs pbrlighting
 	///////////////////////////////////////////////////////////////////////////////////////////////
 
 	void setup_standard( inout G g){
-		// g.wvp -= g.n * g.mparam.z * 1.0;
-		g.rough2 = g.rough * g.rough * 0.9975 + 0.0025;		//	Specular lobe clamp
 		g.vn = -normalize( g.wvp);
-		g.difcol = g.col.xyz * (1.0-g.metal);
-		g.f0 = mix( vec3( 0.04), g.col.xyz, g.metal);	// baseColor.rgb * metallic + (reflectance * (1.0 - metallic)); ... reflectance=0.04
 		g.NoV = max( dot( g.n, g.vn), 1e-4);			//	MIN_N_DOT_V
-		g.reflected = reflect( -g.vn, g.n);		//  ここanisotropicでは置き換える。
+		//	roughness adjustment based on grazing angle
+		float grazing = 1.0 - smoothstep(0.004, 0.04, g.NoV*g.NoV);
+		// float baseRough2 = g.rough * g.rough * 0.9975 + 0.0025;
+		// float normalVariance = grazing * grazing * 0.045;
+		// g.rough2 = clamp(baseRough2 + normalVariance, 0.0025, 0.9975);
+		// g.rough = sqrt(g.rough2);
+		g.metal = clamp( g.metal - grazing, 0.0, 1.0);
+		g.rough2 = g.rough * g.rough * 0.9975 + 0.0025;		//	Specular lobe clamp
+		g.difcol = g.col.xyz * (1.0-g.metal*0.97);
+		g.f0 = mix( vec3( 0.03), g.col.xyz, g.metal);	// baseColor.rgb * metallic + (reflectance * (1.0 - metallic)); ... reflectance=0.04
+		g.reflected = normalize( reflect( -g.vn, g.n));		//  ここanisotropicでは置き換える。
 		g.dfg = prefilteredDFG( g.rough, g.NoV);
 		g.energyCompensation = 1.0 + g.f0 * (1.0 / (1.0-g.dfg.y) - 1.0);
 	}
@@ -326,7 +315,7 @@ fs pbrlighting
 		highp vec3 h = normalize( g.vn + li.l);
 		highp float NoV = g.NoV, NoL = clamp( li.NoL, 0.0, 1.0), NoH = clamp( dot( g.n, h), 0.0, 1.0), LoH = clamp( dot( li.l, h), 0.0, 1.0);
 		//	
-		vec3 lcol = li.col * (li.atten * NoL);
+		vec3 lcol = li.col * (li.atten * NoL * g.ao);
 		ioFr += lcol * isotropicLobe( g, h, NoV, NoL, NoH, LoH) * g.energyCompensation;
 		ioFd += lcol * g.difcol * (1.0/PI);    //  lambert
 	}
@@ -343,8 +332,9 @@ fs pbrlighting
 			Fr = Fr*(sdw*ao);
 		}
 		// direct lighting
-		shading_standard( g, dirLight( g, sdw*ao), Fd, Fr);	// DIRLIT( shading_standard, sdw*ao);
-		PNTLIT( shading_standard, ao);
+		shading_standard( g, dirLight( g, sdw), Fd, Fr);	// DIRLIT( shading_standard, sdw*ao);
+		PNTLIT( shading_standard);
+		Fr *= smoothstep( 0.03, 0.2, abs( g.NoV));	//	apply view-dependent fade to specular component
 		vec3 col = Fd + Fr;
 		// fog
 		fog( col, g.wvp);
@@ -381,28 +371,21 @@ fs pbrlighting
 
 	void shading_subsurf( const G g, const Light li, inout vec3 ioFd, inout vec3 ioFr) {
 		highp vec3 h = normalize( g.vn + li.l);
-		highp float NoV = g.NoV, NoL = clamp( li.NoL, 0.0, 1.0), NoH = clamp( dot( g.n, h), 0.0, 1.0), LoH = clamp( dot( li.l, h), 0.0, 1.0);
-		// NoL does not apply to transmitted light
+		highp float NoV = g.NoV, rawNoL = dot( g.n, li.l), NoL = clamp( rawNoL, 0.0, 1.0), NoH = clamp( dot( g.n, h), 0.0, 1.0), LoH = clamp( dot( li.l, h), 0.0, 1.0);
 		vec3 Fr = vec3( 0.0);
 		if( NoL > 0.0) {
 			Fr = isotropicLobe( g, h, NoV, NoL, NoH, LoH) * g.energyCompensation * NoL;	// specular BRDF
 		}
 		// diffuse BRDF
-		vec3 Fd = g.difcol * (1.0/PI * NoL);
-		// subsurface scattering
-		// Use a spherical gaussian approximation of pow() for forwardScattering
-		// We could include distortion by adding shading_normal * distortion to light.l
-		const float sspow = 12.0;
-		float ssthick = g.mparam.w;
-		//	
-		float scatterVoH = clamp( dot( g.vn, -li.l), 0.0, 1.0);	//	g.vn = shading_view
-		float forwardScatter = exp2( scatterVoH * sspow - sspow);
-		float backScatter = clamp( NoL * ssthick + (1.0 - ssthick), 0.0, 1.0) * 0.5;
-		float subsurface = mix( backScatter, 1.0, forwardScatter) * (1.0 - ssthick);
-		Fd += g.mparam.xyz * (subsurface * (1.0/PI));			//	Fr kana?
-		// TODO: apply occlusion to the transmitted light
-		ioFd += Fd * li.col * li.atten;
-		ioFr += Fr * li.col * li.atten;
+		vec3 Fd = vec3( 0.0);//g.difcol * (1.0/PI * NoL);
+		float scatterAmount = g.mparam.w;
+		// float scatterWrap = mix( 0.15, 0.6, scatterAmount);
+		// float wrappedNoL = clamp( (rawNoL + scatterWrap) / (1.0 + scatterWrap), 0.0, 1.0);
+		// Fd += g.mparam.xyz * (wrappedNoL * scatterAmount * (1.0 - g.metal) * (1.0/PI));
+		mediump vec3 rdp = g.mparam.xyz * 5.0 * scatterAmount; Fd += (max( vec3( rawNoL), -rdp) + rdp) / (rdp*1.0+1.0) * (1.0/PI) * g.difcol;
+		vec3 softAo = mix( g.mparam.xyz * scatterAmount, vec3( 1.0), g.ao);
+		ioFd += Fd * li.col * li.atten * softAo;
+		ioFr += Fr * li.col * li.atten * softAo;	//	 * smoothstep( 0.1, 0.4, abs( NoV))
 	}
 
 	vec4 lighting_subsurf( const G g) {
@@ -411,21 +394,198 @@ fs pbrlighting
 		highp vec3 Fd, Fr;
 		// indirect lighting
 		{
+			float scatterAmount = g.mparam.w;
 			vec3 difirr = Irradiance_SphericalHarmonics( g.n) * dirlit[2].z;	//	diffuseIrradiance
 			evaluateStandardIBL( g, standardSpecularDFG( g), getStandardReflectedVector( g), difirr, Fd, Fr);
-			//	subsurf ibr
-			vec3 viewDependent = prefilteredRadiance( -g.vn, 1.0);	//	vn, rough + offset
-			float atten = (1.0 - g.mparam.w) / (2.0*PI);
-			Fd = (Fd + g.mparam.xyz * (difirr + viewDependent) * atten) * (sdw*ao);
-			Fr = Fr*(sdw*ao);
+			vec3 subsurfIrradiance = g.mparam.xyz * difirr * (g.mparam.w * 0.35 * (1.0 - g.metal));
+			vec3 softAo = mix( g.mparam.xyz * scatterAmount, vec3( 1.0), g.ao);
+			Fd = (Fd + subsurfIrradiance) * (sdw*softAo);
+			Fr = Fr*(sdw*ao);	//	 * smoothstep( 0.1, 0.4, abs( g.NoV))
 		}
 		// direct lighting
-		shading_subsurf( g, dirLight( g, sdw*ao), Fd, Fr);	//	DIRLIT( shading_subsurf, sdw*ao);
-		PNTLIT( shading_subsurf, ao);
-		// fog
+		shading_subsurf( g, dirLight( g, sdw), Fd, Fr);	//	DIRLIT( shading_subsurf, sdw*ao);
+		PNTLIT( shading_subsurf);
+		float viewFade = smoothstep( 0.04, 0.25, abs( g.NoV));
+		vec3 lostfr = Fr * (1.0 - viewFade);
+		Fr *= viewFade;	//	apply view-dependent fade to specular component
 		vec3 col = Fd + Fr;
+		// fog
 		fog( col, g.wvp);
 		
+		#ifdef OUTGI
+			return vec4( col, packDiffuse( Fd, col));
+		#else
+			return vec4( col, g.col.w);
+		#endif
+	}
+
+	///////////////////////////////////////////////////////////////////////////////////////////////
+	//	water lighting main
+	///////////////////////////////////////////////////////////////////////////////////////////////
+
+	void setup_water( inout G g){
+		highp vec3 worldPos = (invvmat * vec4( g.wvp, 1.0)).xyz;
+		highp vec2 xz = worldPos.xz; //xz = floor(xz*16.0)/16.0;
+		highp float scale = mix( 1.0, 5.0, g.mparam.x);
+		highp float sp = timer * 2.65 * g.mparam.w;
+		highp float t = timer * mix( 1.55, 4.1, g.mparam.w);
+		highp vec2 flow = normalize( vec2( 0.94, 0.34));
+		highp vec2 crossFlow = vec2( -flow.y, flow.x);
+		highp vec2 p = vec2( dot( xz, flow)*scale*0.52, dot( xz, crossFlow)*scale*1.38);
+		p += vec2( sp*0.18, -sp*0.06);
+		p += vec2(
+			sin( dot( p, vec2( 0.17, 0.23)) + t*0.11),
+			cos( dot( p, vec2( -0.19, 0.14)) - t*0.09)
+		) * 0.48;
+		mediump vec3 w0 = texture( wavetex, (p + vec2(t*0.75, -t*0.21)) / 256.0 ).xyz;
+		mediump vec3 w1 = texture( wavetex, (p*1.97 + vec2(7.1-t*0.52, 3.8+t*0.83)) / 256.0 ).xyz;
+		mediump vec3 w2 = texture( wavetex, (p*4.03 - vec2(5.4+t*1.08, 9.2-t*0.67)) / 256.0 ).xyz;
+		mediump float height = w0.x*0.56 + w1.x*0.29 + w2.x*0.15;
+		mediump vec2 g0 = w0.yz*2.0 - 1.0, g1 = w1.yz*2.0 - 1.0, g2 = w2.yz*2.0 - 1.0;
+		mediump vec2 gradient = g0*0.56 + g1*(0.29*1.97) + g2*(0.15*4.03);
+		// Wave slope
+		mediump vec2 slope = flow*(gradient.x*0.52) + crossFlow*(gradient.y*1.38);
+		mediump float distanceFade = 1.0 - smoothstep( 8.0, 45.0, length( g.wvp));
+		slope *= (g.mparam.y*0.7+0.3)*0.52*mix( 0.45, 1.0, distanceFade);
+		mediump float crest = smoothstep( 0.58, 0.94, height+length( slope)*0.1);
+		mediump vec3 worldDelta = -vec3( slope.x, 0.0, slope.y);
+		mediump vec3 viewDelta = vec3( dot( worldDelta, invvmat[0].xyz), dot( worldDelta, invvmat[1].xyz), dot( worldDelta, invvmat[2].xyz));
+		g.n = normalize( g.n - viewDelta);
+		g.n2 = vec3( crest*distanceFade, height, distanceFade);
+		setup_standard( g);
+	}
+
+	void shading_water( const G g, const Light li, inout vec3 ioFd, inout vec3 ioFr){
+		highp vec3 h = normalize( g.vn + li.l);
+		highp float NoV = g.NoV;
+		highp float NoL = clamp( li.NoL, 0.0, 1.0);
+		highp float NoH = clamp( dot( g.n, h), 0.0, 1.0);
+		highp float LoH = clamp( dot( li.l, h), 0.0, 1.0);
+		vec3 light = li.col * (li.atten * NoL);
+		ioFr += light * isotropicLobe( g, h, NoV, NoL, NoH, LoH) * g.energyCompensation;
+		vec3 waterTint = g.col.xyz * mix( 0.4, 1.12, g.n2.y);
+		vec3 diffuse = waterTint;
+		ioFd += light * diffuse * (1.0/PI) * mix( 0.55, 1.0, g.ao);
+		ioFr += light * vec3( 0.38, 0.78, 0.9) * pow( NoH, 18.0) * 0.08;
+	}
+
+#ifdef WATER_SSR
+	highp vec2 projectWaterSSR( highp vec3 pos){
+		highp float scale = mix( -pos.z, 1.0, step( p1[0].w, 0.0));
+		highp vec2 ndc = pos.xy / (p1[0].xy*scale);
+		return ndc*vec2( 0.5, -0.5)+0.5;
+	}
+
+	bool sampleWaterSSR( highp vec3 origin, highp vec3 direction, highp float t,
+		out highp vec2 uv, out highp float delta){
+		highp vec3 pos = origin + direction*t;
+		uv = projectWaterSSR( pos);
+		if( any( lessThan( uv, vec2( 0.0))) || any( greaterThan( uv, vec2( 1.0)))) return false;
+		highp vec3 scene = reconstructWVPtex( uztex, uv, p1[0]);
+		delta = -pos.z - -scene.z;
+		return true;
+	}
+
+	highp vec4 traceWaterSSR( const G g){
+		highp vec3 upView = normalize( vec3( invvmat[0].y, invvmat[1].y, invvmat[2].y));
+		highp vec3 smoothNormal = normalize( mix( upView, g.n, 0.85));
+		highp vec3 ray = normalize( reflect( -g.vn, smoothNormal));
+		highp vec3 origin = g.wvp + smoothNormal*0.035;
+		const int stepCount = 12;
+		highp float hitT = 0.0, missT = 0.0;
+		highp vec2 hitUV = vec2( 0.0);
+		const highp float maxDistance = 7.0;
+		const highp float thickness = 0.25;
+		bool hit = false;
+		highp float previousT = 0.0, previousDelta = 0.0;
+		highp vec2 originUV;
+		sampleWaterSSR( origin, ray, 0.0, originUV, previousDelta);
+		for( int i = 1; i <= stepCount; i++){
+			highp float t = float( i)*maxDistance / float( stepCount);
+			highp vec2 uv;
+			highp float delta;
+			if( !sampleWaterSSR( origin, ray, t, uv, delta)) break;
+			if( delta > 0.0){
+				if( (texture( gtex1, uv).x>>29u) == 3u) return vec4( 0.0);
+				hitT = t;
+				missT = previousT;
+				hitUV = uv;
+				hit = true;
+				break;
+			}
+			previousT = t;
+			previousDelta = delta;
+		}
+		if( !hit) return vec4( 0.0);
+		for( int i = 0; i < 4; i++){
+			highp float t = (missT+hitT)*0.5;
+			highp vec2 uv;
+			highp float delta;
+			sampleWaterSSR( origin, ray, t, uv, delta);
+			if( delta >= 0.0){
+				hitT = t;
+			}else{
+				missT = t;
+			}
+		}
+		hitUV = projectWaterSSR( origin + ray*hitT);
+		highp vec3 hitPos = origin + ray*hitT;
+		highp vec3 hitScene = reconstructWVPtex( uztex, hitUV, p1[0]);
+		float tickfade = exp2( -max( 0.0, abs( -hitPos.z - -hitScene.z)-thickness) * 4.0);
+		// if( abs( -hitPos.z - -hitScene.z) > thickness) return vec4( 0.0);
+		highp uint hitG1 = texture( gtex1, hitUV).x;
+		// highp uint hitType = hitG1>>29u;
+		// if( hitType == 3u) return vec4( 0.0);
+		highp vec3 hitNormal = unpackn( hitG1);
+		vec3 hitAlbedo = texture( gtex0, hitUV).xyz;
+		highp float hitNoL = max( dot( hitNormal, dirlit[1].xyz), 0.0);
+		highp vec3 hitAmbient = Irradiance_SphericalHarmonics( hitNormal)*dirlit[2].z*dirlit[3].xyz;
+		highp vec3 hitDirect = vec3( 0.0);//dirlit[0].xyz*(hitNoL/PI);
+		highp vec3 hitColor = hitAlbedo*(hitAmbient+hitDirect);
+		// if( hitType == 0u){
+		//	highp uint hitG2 = texture( gtex2, hitUV).x;
+		// 	highp vec4 hitM = vec4( (uvec4( hitG2)>>uvec4( 26, 16, 8, 0)) & uvec4( 63, 255, 255, 255))
+		// 		* vec4( 1.0/63.0, 1.0/255.0, 1.0/255.0, 1.0/255.0);
+		// 	highp float hitMetal = hitM.x;
+		// 	highp float hitAo = hitM.y;
+		// 	highp float hitEmit = hitM.z;
+		// 	hitColor *= (1.0-hitMetal*0.97)*mix( 0.35, 1.0, hitAo);
+		// 	hitColor += hitAlbedo * (hitEmit*hitEmit*(8192.0*dirlit[2].x));
+		// }
+		highp vec2 edge = min( hitUV, 1.0-hitUV);
+		highp float edgeFade = smoothstep( 0.005, 0.05, min( edge.x, edge.y));
+		highp float distanceFade = 1.0-smoothstep( 1.0, maxDistance, hitT);
+		highp float viewFade = smoothstep( 0.04, 0.18, g.NoV);
+		return vec4( hitColor, edgeFade*distanceFade*viewFade*tickfade);
+	}
+#endif
+
+	vec4 lighting_water( const G g){
+		highp float sdw = g.shadow;
+		highp float ao = g.ao;
+		highp vec3 Fd, Fr;
+		{
+			vec3 difirr = Irradiance_SphericalHarmonics( g.n) * dirlit[2].z;
+			evaluateStandardIBL( g, standardSpecularDFG( g), getStandardReflectedVector( g), difirr, Fd, Fr);
+			#ifdef WATER_SSR
+				vec4 ssr = traceWaterSSR( g);
+				// vec3 ssrFr = standardSpecularDFG( g) * ssr.xyz * (dirlit[2].y * g.energyCompensation * dirlit[3].xyz);
+				vec3 ssrFr = (g.col.xyz*0.6+0.4) * ssr.xyz * (dirlit[2].y * g.energyCompensation * dirlit[3].xyz);
+				Fr = mix( Fr, ssrFr, clamp( ssr.w*g.mparam.z, 0.0, 1.0));
+			#endif
+			vec3 deep = g.col.xyz * mix( 0.28, 0.82, g.n2.y);
+			Fd = Fd * (sdw*mix( 0.65, 1.0, ao));
+			Fd += deep * difirr * (0.52 + (1.0-g.NoV)*0.2);
+			Fr *= sdw*ao;
+		}
+		shading_water( g, dirLight( g, sdw), Fd, Fr);
+		PNTLIT( shading_water);
+		vec3 col = Fd + Fr;
+		highp float depthTone = clamp( g.n2.y*g.n2.y*1.2, 0.0, 1.0); depthTone = floor( depthTone*4.0)/4.0;
+		col = mix( col*g.col.xyz, col, 0.6 + (1.0-g.NoV)*0.24);
+		float b = g.mparam.y;
+		col *= mix( 1.05-b, 1.05+b, depthTone);
+		fog( col, g.wvp);
 		#ifdef OUTGI
 			return vec4( col, packDiffuse( Fd, col));
 		#else
@@ -470,6 +630,7 @@ fs pbrout_forward
 		case 0u: setup_standard( g); return lighting_standard( g);
 		case 1u: return lighting_decal( g);
 		case 2u: setup_subsurf( g); return lighting_subsurf( g);
+		case 3u: setup_water( g); return lighting_water( g);
 		default: return lighting_error( g);
 		}
 	}

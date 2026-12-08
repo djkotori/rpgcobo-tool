@@ -129,6 +129,7 @@ class MapCanvas extends CanvasBehavior
 			envmenu?.selectItem( v);
 		}
 		view.renderer.setEnvironment( ::RenderSettings.getEnvironment( rsetid));
+		view.renderer.mainpass.lightingpass.ssrwater = (rsetid!="pbr_mapedit");
 		if( !dofchk.isSelected()) view.renderer.setDOF( 0.0, 0.0);
 	}
 
@@ -148,6 +149,7 @@ class MapCanvas extends CanvasBehavior
 	function refreshLinkedEnv( rsetid){
 		if( envmenu.selitem["islink"]){
 			view.renderer.setEnvironment( ::RenderSettings.getEnvironment( rsetid));
+			view.renderer.mainpass.lightingpass.ssrwater = (rsetid!="pbr_mapedit");
 			if( !dofchk.isSelected()) view.renderer.setDOF( 0.0, 0.0);
 		}
 	}
@@ -156,8 +158,10 @@ class MapCanvas extends CanvasBehavior
 		printf( "refreshLinkedWeather!!!!!! %S\n", encodeJSON( wd, 5));
 		if( skychk.isSelected()){
 			view.renderer.setWeather( wd);
+		}else{
+			view.renderer.setWeather( null);
 		}
-		view.renderer.bgpass = skychk.isSelected() ? skyboxbgpass : colorbgpass;
+		// view.renderer.bgpass = skychk.isSelected() ? skyboxbgpass : colorbgpass;
 		view.repaint();
 	}
 	
@@ -270,6 +274,7 @@ class MapCanvas extends CanvasBehavior
 			::voxmtl.updateFrame( dt);
 		}else{
 			::voxmtl.setFrame( ::voxmtl.frametime=0);
+			view.renderer.env.timer0 = 0.0;
 		}
 		return true;
 	}
@@ -480,6 +485,7 @@ class MapCanvas extends CanvasBehavior
 		local renderer = SK3DRenderer( scn);
 		renderer.setEnvironment( ::RenderSettings.getEnvironment( "pbr_mapedit"));	//	bloomオフでーーーー
 		renderer.bgpass.setColor( 0x000000ff);
+		renderer.mainpass.lightingpass.ssrwater = false;
 		//
 		local cam = Camera();
 		local hw = bw.w*0.25, hh = bw.d*0.25;

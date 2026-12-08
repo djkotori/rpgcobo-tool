@@ -1,0 +1,451 @@
+//	
+//	隊列システムプラグイン
+//	/data/formation.json に定義される。サイドビューのバトルでのみ使用可能。
+//	2～6人の隊列をサポート。各隊列でキャラクターの配置とオプションによる能力補正を設定可能。
+//	ゲーム内では、隊列メニューを置き換えて隊列の設定を行うことができる。バトル中の隊列バトルコマンドは設定不可。
+//	BattleRunnerBase.getBasePositionを置き換えてキャラの位置をformation.jsonの位置に設定する。
+//	RPGPlayer.getBaseOptionsを置き換えて隊列による能力補正を適用する。
+//	現在の隊列指定は、rpgstat.etc["formation"][n] に保存される。パーティ人数毎に設定される。設定が無い場合はリストの先頭が使用される。
+//	それもない場合は、デフォルトの隊列が使用される。
+//	
+
+import PropertyType;
+
+local srcdir = dirname( callee().getSourceName());
+
+//	プラグイン定義
+pluginfo <- {
+	name : { "ja":"フォーメーション","en":"Formation"}
+	author : "djkotori"
+	ver : "0.1.0"
+	tags : ["ui","game","formation"]
+	order : 9
+	desc : {
+		"ja":"フォーメーションシステムを提供します。色々な隊列を登録することができ、バトル中の隊列配置や能力補正を設定可能です。\n[W]※隊列システムはサイドビューのバトルでのみ使用可能です。",
+		"en":"Provides the formation system. You can register various formations and configure character positions and ability modifiers during battle. [W]* The formation system is only available in side-view battles."
+	}
+	props : [
+	]
+}
+
+//	パーティメンバーのデフォルト配置位置を取得
+::getDefaultBasePosition <- function( n, i){
+	local w = BattleRunnerBase.pwidths[n];
+	local x = 0.0;
+	if( n > 1) x += ((0.5-i/(n-1.0))*w);
+	return (x,0.0,0.0,0.0);
+}
+
+
+local defdata(){
+	local name = lang( { "ja":"フリースタイル", "en":"Freestyle"});
+	local desc = lang( { "ja":"横に幅広く並んだ陣形。全員が自由に戦う。素早く行動できる。", "en":"A wide horizontal formation. All members fight freely. Can act quickly."});
+	local maxmembers = ::conf.setting.maxmembers;
+	local t = { items = [], };
+	for( local l = 2;l <= maxmembers;l ++){
+		local v = { name = name, desc = desc, loc = [], iniown = true, option=[] };
+		for( local j = 0; j < l; j ++){
+			v.loc .. getDefaultBasePosition( l, j);
+			v.option .. {"idx":j+1,"opttype":"opt_status","propid":"AGI","val":20,"valtype":"baserate"}
+		}
+		t.items .. v;
+	}
+	return t;
+};
+
+function loadPlugin( args, opt){
+
+	local D = {
+		"formation" = {"ja":"フォーメーション", "en":"Formation"}
+		"formationlist" = {"ja":"設定した隊列", "en":"Configured Formation List"}
+		"autoset" = {"ja":"この陣形に変更", "en":"Set this formation"}
+	}
+
+	////////////////////////////////////////////////////////////////////////////////////
+	//	隊列システム共通処理。イベントコマンド、クエリ変数、UI
+
+	RPGSystem.eventcmd .. {
+		category = 1							//	変数処理カテゴリ。
+		key = "excmd_formation"					//	※イベントコマンドで同じキーが存在してはいけない
+		name = { "ja":"フォーメーションを入手","en":"Acquires Formation"}
+		tips = { "ja":"フォーメーションを入手します。","en":"Acquires a formation."}
+		icon = "\ue7ef"
+		color = (0x00A3D9ff, 0x73DCFFff)
+		props = [
+			{ pid = "fidx", lbl = lang( D.formation).." ID", type=LIST, list=@(){			//	実績IDは配列のindex
+				local form = ::conf["formation"], a = [ { lbl="$T.lbl_notset", icon="", val=-1 } ];
+				foreach( i, item in form["items"]){	//	[100]のリスト
+					a .. { lbl="%02d: %S (×%d)" % (i, item["name"], length(item["loc"])), icon=item["icon"], val=i };
+				}
+				return a;
+			} },
+			{ pid = "autoset", lbl = lang( D.autoset), type=BOOL, defval=false },
+		]
+		defval = { fidx = -1 }
+
+		cmdinfo = @( cmd){
+			local info = propstr( props, cmd, "fidx");
+			return {
+				info = info,
+			}
+		}
+
+		exec = @( runner, cmd){
+			// ::formation.unlockFormation( cmd["fidx"]);
+		}
+	}
+
+	//	フォーメーション画面のBlockWorld
+	local bw64 = "KLUv/WANFfUIAHKHFRewJW0MAzhVwfeD+SkoB7hCAyqaRG6SUkREtnd3d3dVVVVVTd232W2MQURERLyzOnny8u6IvxSF1cn7pr+U/wHLzLzLhk0IxIqGDRCIFQ1BHU2MHgYBa6iwsCaNAVDDKFFyDBJAsSiEoRgChCJAGIIRghECioBBCB4hYDh2tQMYCoFihWPCQ+NQKAy7eO1CUChdvP1typLgkcmasAsd9XZv5slJ547rUkjOcSgOXYYD2AF0hjAoHKvJU5jglzcTlT+AaAcb71L0oA2LTFnyJdTzTucnq1EDi8Pg4sm8RRAAp2mHgmqKF9ChF2+8vWxhrKtapGC3qUG2/ed8og7GhMRCIXgPjsExYTEIDGufBwJwxO8cn7+nZbTdZwM=";
+	
+	local Formation3DView = class
+	{
+		view = null;			//	SK3DView
+		bw3d = null;			//	SK3DBlockWorld
+		players = null;
+		selp = null;
+
+		env = null;
+
+		function set( v){
+			players = [];
+			view = v;
+			local ps = deepclone( ::RenderSettings.getRenderSettingData( "pbr_mapedit"));
+			ps.envlights[0].shadow = null;
+			env = SK3DEnvironment( ps);
+			env.envcolor = 0x33ffffff;
+			view.renderer.setEnvironment( env);
+			//	フォーメーション画面の初期化処理
+			local bb = uncompressZSTD( decodeBASE64( bw64));
+			local bw = ObjectInput.decode( bb);
+			local bw3d = SK3DBlockWorld( bw);
+			bw3d.rembottom = false;
+			bw3d.setPivot( Vector3D( -bw.w*0.25, -0.5, -bw.d*0.25));
+			bw3d.updateMatrix( true);
+			bw3d.generateAllMesh();
+			bw3d.matdirty = true;
+			view.scn.addObject( bw3d);
+			view.scn.maincamera.perspective( 17.0, 1.0, 5.0, 40.0);
+			local eye = Vector3D( -18-1, 18, -18-1), to = Vector3D( -1, 0, -1);
+			view.scn.maincamera.lookat( eye, to);
+			//
+			local self = this;
+			view.addUpdateFunc( @( dt){
+				v.scn.maincamera.lookat( eye, to);	//	これやらないと変。。。
+				local w = Math.cos( skGetTime()*0.01)*0.3+0.7;
+				self.env.envcolor = Math.lerpcolor( 0, 0x33ffffff, w);
+				return true;
+			});
+		}
+
+		function updateParty( pa, form){
+			foreach( p in players){
+				view.scn.removeObject( p);
+			}
+			players = [];
+			local mat = Matrix.fromHPB( -90*Math.DTOR, 0, 0);
+			foreach( i, pc in pa){
+				local rp3d = RPG3DObject.create3DObject( pc.data);
+				rp3d.pos( form["loc"][i]).transform( mat);
+				rp3d.setDir( -90*Math.DTOR);
+				rp3d.matdirty = true;
+				rp3d.ref = pc;
+				view.scn.addObject( rp3d);
+				players .. rp3d;
+			}
+		}
+
+		function selectPlayer( p){
+			local rp3d = players.find( @( v) v.ref == p);
+			selp?.setSelected( 0);
+			rp3d?.setSelected( 1);
+			selp = rp3d;
+		}
+	}
+
+	//	フォーメーション画面を表示する。基本の隊列メニューを置き換える。
+	//	
+	local showFormationMenu = @( prm){
+		//	実績の状態を取得
+		local achievemap = ::sharedstat.etc["achievemap"];
+		local achieve = ::conf["achieve"]["items"];
+		local winnum = achieve.reduce( @(v,x,i) x+=(achievemap[i]?1:0), 0), num = length( achievemap);
+		local f3d = Formation3DView();
+		local ma = ::rpgstat.members, pa = ma.filter( @( v) v);
+		local n = length( pa);
+		local tabptr = ptr( -1);		//	選択中のフォーメーション
+		local forms = conf["formation"]["items"].map( @( v, i){	//	パーティ人数でフィルタ
+			if( length( v["loc"]) != n) return undefined;
+			return { lbl=v["name"], _name="tab" + i, form=v, id=i};
+		}).map( @( v, i) +{...v, tgl=@() (i==~tabptr)?10:0, idx=i});
+		local settab( i, v){
+			local f = forms[i];
+			tabptr << i;
+			v.setValue( "namelbl", f.form["name"]);
+			v.setValue( "desclbl", f.form["desc"]);
+			f3d.updateParty( pa, f.form);
+			newthread().start( @(){ suspend(); v.findChild( "tablist").gpui.scrollNameToVisible( f._name, 40);}, this);
+		}
+		local memberlist(){
+			return pa.map( @( v, i){
+				local t = {lbl="%d: %S" % ( i+1, v["name"]), _name="m" + i, p=v, selecting=false };
+				t.grayout <- @() t.selecting ? "on":"off";
+				return t;
+			});
+		}
+		local selectchr( p){
+			local chr = #ptr( null);
+			(~chr)?.setSelected( 1);
+			p?.setSelected( 1);
+			chr << p;
+		}
+		//	
+		local view = RPGMain.showView({
+			uipath = srcdir.."/ext_formation.ui"
+			layer = "message"
+			name = "ext_formation"
+			binds = {
+				tablist = forms,
+				memberlist = memberlist( pa),
+			},
+			prefunc = @( v){
+				f3d.set( v.findChild( "canvas"));
+				local id = ::rpgstat.etc.formation[n];
+				local i = forms.find( @( v) v.id == id)["idx"] ?? 0;
+				settab( i, v);
+			}
+			action = "show"
+			focus = "m0"
+		});
+		local inctab( d){
+			local i = Math.clamp( ~tabptr+d, 0, length( forms)-1);
+			if( i == ~tabptr){
+				::playSound( "SE002");
+			}else{
+				::playSound( "SE000");
+				settab( i, view);
+				::rpgstat.etc.formation[n] = forms[i].id;
+			}
+		}
+	LOOP1:
+		//	actionではタブ（フォーメーション）の切り替え、隊列の変更が起きる。
+		local selitem = RPGMain.uiLoop( {
+			"action" : @( e){	//	決定。何もしない
+				switch( e.name){
+				case "tabinc": inctab( 1); break;
+				case "tabdec": inctab( -1); break;
+				default:
+					if( e.item["p"]){
+						return e.item;
+					}
+					break;
+				}
+			}
+			"page" : @( e){
+				inctab( e.count);
+			}
+			"select" : @( e){
+				if( e.item["p"]) f3d.selectPlayer( e.item["p"]);
+			}
+			"back" : @( e){ return "back"; }
+		});
+		if( selitem=="back"){
+			::playSound( "SE004");
+			view.actionAndDie( "hide");
+			return true;
+		}
+		//	キャラの交代。この時はタブ切り替えは出来ない
+		::playSound( "SE001");
+		selitem.selecting = true;
+		local swpitem = RPGMain.uiLoop( {
+			"action" : @( e){	//	決定。何もしない
+				if( e.item["p"]){
+					return e.item;
+				}else{
+					::playSound( "SE003");
+				}
+			}
+			"select" : @( e){
+				if( e.item["p"]) f3d.selectPlayer( e.item["p"]);
+			}
+			"back" : @( e){ return "back"; }
+		});
+		selitem.selecting = false;
+		if( !swpitem["p"]){
+			::playSound( "SE000");
+			goto LOOP1;	//	cancel
+		}
+		::playSound( "SE001");
+		//	swap!
+		local i0 = ma.indexOf( selitem["p"]), i1 = ma.indexOf( swpitem["p"]);
+		ma[i0] = swpitem["p"];
+		ma[i1] = selitem["p"];
+		pa.clear() ... ma.filter( @( v) v);	//	paに上書き
+		view.bindValue( "memberlist", memberlist( pa));
+		settab( ~tabptr, view);
+		//
+		goto LOOP1;
+	};
+
+	//	menu_formationを置き換える。key="menu_formation"を指定した場合、元のを消して新しいものに置き換わる。
+	RPGSystem.ui ..
+	{
+		key = "menu_formation"
+		lbl = "$T.formation"
+		type = "submenu"				//	mainmanu, submenu, choose, dialog, message, info, debug, misc, 
+		icon = "\ueae7"
+		topinfo = @() ::lang( D.formation)
+
+		order = 50
+		
+		props = [],
+		defval = {},
+
+		uifunc = showFormationMenu,
+
+		//	メニューの表示状態を返す。0=非表示、1=空白、2=グレーアウト、3=選択可能1
+		function menustat(){
+			local stat = ::rpgstat.settingmap["menu_formation"] ?? RPGSystem.settingprops.find( @( p) p.pid=="menu_formation")["defval"] ?? 0;
+			if( stat == 3){
+				local ma = ::rpgstat.members, pa = ma.filter( @( v) v), n = length( pa);
+				local formstat = ::rpgstat.etc["formation"];
+				if( !(n in formstat)) return 2;	//	パーティ人数のフォーメーションが設定されてない場合はグレーアウト
+			}
+			return stat;
+		}
+	};
+
+	//	formation : 隊列変更コマンドを置き換える。
+	RPGSystem.battlecmd .. {
+		key = "formation"
+		name = "$T.formation"
+		icon = "\ue9ba"
+		
+		function isDisabled( bcmd, pc){
+			local st = ::rpgstage, battle = st.battle, pa = battle.members;
+			return !!pa.find( @( v) v.isDead());
+		}
+		
+		function selectSkill( bcmd, pc){
+			playSound( "SE013");
+			local st = ::rpgstage, battle = st.battle;
+			local pa = battle.members, n = length( pa);
+			local formitems = ::conf.formation.items.map( @( v, i){	//	v=RPGItem
+				if( length( v.loc) != n) return undefined;
+				local disable = false;
+				return {
+					val = i, _name="i"..i,
+					//	以下viewバインド情報
+					lbl = v.name, rlbl="", grayout = disable?"on":"off";
+				}
+			});
+			while( length( formitems) % 3){
+				local i = length( formitems);
+				formitems .. { idx=i, val=null, lbl="", rlbl="", _name="i"..i, disable = true, };
+			}
+			//
+			local ret = showSkillList( pc, formitems);
+			if( ret == null) return null;
+			//	
+			//	移動アクション ... とりあえず一瞬で移動させてみる
+			local fn(){
+				::rpgstat.etc["formation"][n] = ret;
+				local acts = [];
+				foreach( pc in pa){
+					local pc3d = battle.getChara3D( pc);
+					pc.updateScoreMap();
+					acts .. pc3d.manuaction.act( @(){
+						local p = st.battle.getBasePosition( pa, pc);
+						pc3d.basepos = p;
+						move( {target = Vector3D( p), time=300.0, movetype="jump", g=4.0, playani=true  });
+					});
+				}
+				foreach( act in acts) act?.wait();
+			}
+			//	隊列移動をするためのfuncタイプのスキルを生成
+			local skill = {
+				"aimani":{"id":"aim","mdlid":"CV000","part":0,"spd":1.0},
+				"cmdtgt":0,
+				"icon":"",
+				"name":"隊列変更",
+				"skilltype":"func",
+				"useact":{"id":"noop","scp":null},
+				"func_battle":fn,
+			};
+			return skill;
+		}
+	}
+
+	module.hookAction( "conf_postload", @(){
+		try{
+			conf["formation"] <- loadconf( `/data/formation.json`);
+		}catch( ex){
+			printf( "/data/formation.json load error: %S\n", ex);
+			conf.formation <- defdata();
+		}
+	}, -109);
+
+	//	BattleRunnerBase, RPGPlayer, RPGState のメソッドを置き換える
+	{
+		//	getBasePositionの置き換え。フォーメーション情報があればそれを優先して使用する。
+		for( local cls = BattleRunnerBase.getSubClass(); cls; cls = cls.getNextClass()){
+			local _getBasePosition = cls.getBasePosition;
+			cls.getBasePosition <- function( pa, pc){
+				local n = length( pa), i = pa.indexOf( pc);
+				//	有効なフォーメーション情報があればそっちを使う
+				local fi = ::rpgstat.etc["formation"][n];
+				local fm = ::conf["formation"]["items"][fi];
+				if( fm){
+					local m = stage.getLocation( "*memberloc");	//	マーカー位置
+					local locmat = Matrix().translate( m.pos[0], m.pos[1], m.pos[2]).rotate( m.dir, 0.0, 0.0);
+					local ploc = Vector3D( fm.loc[i]).transform( locmat);
+					return (ploc.x,ploc.y,ploc.z,m.dir);
+				}
+				return _getBasePosition( pa, pc);
+			}
+		}
+		
+		//	RPGPlayer.getBaseOptionsを置き換え。現在のフォーメーションのオプションを追加する。※バトル時以外でも適用される
+		local _getBaseOptions = RPGPlayer.getBaseOptions;
+		function RPGPlayer::getBaseOptions(){
+			local opts = _getBaseOptions();					//	元々のgetBaseOptionsを呼ぶ
+			if( !::rpgstat["members"]) return opts;
+			local pa = rpgstat.members.filter( @( v) v);	//	実際のメンバー数を取得
+			local n = length( pa);
+			local fi = ::rpgstat["etc"]["formation"][n];
+			local fm = ::conf["formation"]["items"][fi];
+			if( fm){
+				local i = pa.indexOf( this);
+				if( !pa.find( @( v) v.isDead())){	//	全員生存している場合のみフォーメーションオプションを追加。
+					foreach( opd in fm["option"]){
+						if( opd["idx"] == i+1){	//	idxは1から始まるのでi+1と比較
+							opts .. RPGOption( opd);
+						}
+					}
+				}
+			}
+			return opts;
+		}
+		
+		//	RPGState.validateを置き換え。新しいゲーム開始時にフォーメーション情報を初期化する。
+		local _validate = RPGState.validate;
+		function RPGState::validate(){
+			_validate();
+			if( !etc["formation"]){
+				local formitems = ::conf["formation"]["items"];
+				local t = etc["formation"] <- {};
+				local maxmembers = ::conf.setting.maxmembers;
+				for( local l = 2;l <= maxmembers;l++){
+					t[l] <- formitems.findi( @( v) length( v["loc"]) == l);
+				}
+			}
+		}
+	}
+	
+	//	以下、ツールから実行かゲームから実行かで読むファイルを変更
+	//	
+	if( ::["SKStudio"]){
+		runsk( srcdir .. "/FormationForTool.sk");
+	}
+	return true;
+}

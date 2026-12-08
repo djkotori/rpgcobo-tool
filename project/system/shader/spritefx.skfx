@@ -663,9 +663,9 @@ fs wave
 		highp float z = p1[0].x * 4.0, su = p1[0].y, sv = p1[0].z, fu = p1[0].w, fv = p1[1].x;
 		highp vec2 uv = v_uv.xy;
 		mediump vec4 pix;
-		highp float s = Pseudo3dNoise2( vec3( uv*fu, z));
-		highp float t = Pseudo3dNoise2( vec3( uv*fv, -z));
-		pix = vec4( texture2D( coltex1, uv+vec2( su*s, sv*t)*0.3));
+		highp float s = Pseudo3dNoise2( vec3( v_uv.zw*fu, z));
+		highp float t = Pseudo3dNoise2( vec3( v_uv.zw*fv, -z));
+		pix = vec4( texture2D( coltex1, clamp( uv+vec2( su*s, sv*t)*0.3, 0.0, 1.0)));
 		fragcolor = pix;
 	}
 }

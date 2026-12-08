@@ -312,7 +312,7 @@ class RPGCharaBase extends RPGObject
 			a ... cond.getOptions();
 		}
 		if( skill){
-			foreach( opd in skill.option) a .. RPGOption( opd);
+			foreach( opd in skill["option"]) a .. RPGOption( opd);
 		}
 		a.sort( @( v) float( fget( v, "order", v.opd)));	//	floatにしちゃう
 		return oldopt <> options;
@@ -1388,6 +1388,17 @@ class RPGState extends Serializable
 		local ss = RPGStageState();
 		ss.enter( mapid, set.inimap, rpgvar.REMAPID);
 		stagemap = { [mapid]=ss};
+		//	
+		validate();
+	}
+
+	//	データの整合性をチェックし、必要に応じて補正する。プラグインなんかで拡張されたデータにも対応可能。
+	function validate(){
+		resizeItemList( items);
+		resizeItemList( weapons);
+		resizeItemList( armors);
+		resizeItemList( keyitems);
+		if( !discovermap) discovermap = DiscoverMap();
 	}
 
 	//	デバッグ用に全てのアイテムを追加
@@ -1411,13 +1422,9 @@ class RPGState extends Serializable
 		money = 10000000;	//	お金も
 	}
 
-	//	ロード完了時。
+	//	ロード完了時。validateを呼んでデータを整合させる。
 	function serloaded(){
-		resizeItemList( items);
-		resizeItemList( weapons);
-		resizeItemList( armors);
-		resizeItemList( keyitems);
-		if( !discovermap) discovermap = DiscoverMap();	//	古いセーブデータ対応
+		validate();
 	}
 
 	///////////////////////////////////////////////////////////////////////////////////////

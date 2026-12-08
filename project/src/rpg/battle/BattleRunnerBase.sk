@@ -110,10 +110,11 @@ class BattleRunnerBase
 	//	バトル用のキャラをステージに配置する。※後から追加できるように！！！
 	//	パーティーメンバー、エネミー
 	function setupCharas(){
+		local pa = rpgstat.members.filter( @( v) v);	//	実際のメンバー数
 		foreach( pc in rpgstat.members){	//	パーティーメンバーをバトルに参加
 			if( !pc) continue;
 			local p3d = addBattleMember( pc);
-			local p = getBasePosition( pc);
+			local p = getBasePosition( pa, pc);
 			p3d.setPosition( p);
 		}
 		//	※エネミーの配置。バトルに渡されたエネミーグループ設定。
@@ -132,10 +133,9 @@ class BattleRunnerBase
 	
 	//	※パーティメンバーの配置は計算でやる。。。キャラが多い方がキャラ同士の隙間を狭くするように
 	//	1=0m, 2=2.0m, 3=3.0m, 4~=4.5m
-	function getBasePosition( pc){
+	function getBasePosition( pa, pc){
 		local mk = viewtype==1 ? "*memberloc_fv" : "*memberloc";
-		local a = rpgstat.members.filter( @( v) v);	//	実際のメンバー数
-		local i = a.indexOf( pc), n = length( a);
+		local i = pa.indexOf( pc), n = length( pa);
 		local w = pwidths[n] * (viewtype==1 ? -0.9 : 1.0);		//	フロントビューの場合は幅を反転させて狭くする
 		local m = stage.getLocation( mk);	//	マーカー位置
 		local pvec = Vector3D( 1, 0, 0).rotate( m.dir, 0, 0);		//	横視点だと右から左だけど、縦視点だと左から右だなー。。。カメラでチェックするしか

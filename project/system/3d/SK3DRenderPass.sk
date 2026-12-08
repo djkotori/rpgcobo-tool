@@ -1551,23 +1551,43 @@ class reg.RepairHolePass extends reg.ImagePassBase
 
 //	Deferred PBRパスのライティングパス。
 //	必要な設定は予め全部やってるから単なるイメージパス？
+//	水面のSSRは重いので、こまめにon/offを切り替える。
 //	
 class reg.PBRLightingPass extends reg.ImagePassBase
 {
 	m = null;
+	ssrwaterlv = 0;
+	ssrwater = true;
+
+	function setPassSetting( p){
+		super.setPassSetting( p);
+		ssrwater = p["ssrwater"];
+	}
 
 	function setupPass( r){
-		m = createMaterial( ps["tec"]||"pbr.deferlighting");
+		m = createMaterial( ssrwater ? "pbr.deferlighting_ssrwater" : "pbr.deferlighting");
 		m.miscmat0 = Matrix();
 		target = r.findRenderTarget( ps["target"]);
 	}
 	
 	function performPass( r){
+		//	状況をチェックしてssrwaterの状態を反映
+		//	- SSSが有効な場合はSSRを無効にする。暗くて見えない。
+		//	- ライトウェイトモード(メニュー画面時など画面が大きく隠れる場合)はSSRを無効化。
+		local w = ssrwater && !r.mainpass.litprepass["enablesss"] && !r.lightweight;
+		local tecname = w ? "pbr.deferlighting_ssrwater" : "pbr.deferlighting";
+		if( m.tec.name != tecname) m.tec = skFXFindTechnique( tecname);
+		//	
 		wvpReconstructParam( r.camera, m.miscmat0, 0);
 		r.setRenderTarget( target, viewport);
 		skBindVertexBuffer( vtx);
 		local idx = r.currenttarget?ridx:fidx;
 		skDrawIndexBuffer( m, SK_TRIANGLESTRIP, idx);
+	}
+
+	//	RenderHint設定が変わったら呼ばれる。
+	function updateRenderHint( h, r){
+		ssrwaterlv = ::renderhint["shadow_qua"];
 	}
 }
 
@@ -1926,6 +1946,31 @@ class reg.LegacyRenderPass extends SK3DRenderPass
 	}
 }
 
+local createWaveNoise( w){
+	local rnd = Random( 67712617);
+	local ww = w*w;
+	local bb = ByteBuffer( ww*4); bb.size = ww*4;
+	//	pass1 height
+	for( local l = 0;l < ww;l ++){
+		bb[l*4] = rnd.nexti( 0, 256);
+	}
+	//	pass2 nx, ny
+	for( local l = 0;l < ww;l ++){
+		local x = l%w, y = l/w, h0 = bb[l*4];
+		local hx = bb[(((x+1)%w)+y*w)*4];
+		local hy = bb[(x+((y+1)%w)*w)*4];
+		bb[l*4+1] = (h0-hx)/2 + 127;
+		bb[l*4+2] = (h0-hy)/2 + 127;
+		bb[l*4+3] = 0;
+	}
+	// return bb;
+	local tex = Texture();
+	tex.create( w, w, SK_RGBA8, 0, 1, bb);
+	return tex;
+}
+
+
+
 //	Forwardレンダリングで非常に軽くしたレンダラー。
 //	SSGI,SSRなどのスクリーンスペース表現はできない。
 //	hdcolortex,scenefb等はnullにできる。その場合はターゲットのSDテクスチャに直接描画するDirect描画になる。
@@ -1939,6 +1984,7 @@ class reg.PBRForwardRendererPass extends SK3DRenderPass
 	uztex = null;			//	1/1 d32
 	scenefb = null;			//	hdcolortex, ztex
 	decalfb = null;			//	sdcolortex, ztex
+	wavtex = null;			//	256 rgba8 WaveNoiseテクスチャ
 	
 	exp = null;				//	Exposure : 
 	
@@ -1989,6 +2035,7 @@ class reg.PBRForwardRendererPass extends SK3DRenderPass
 				hdcolortex = sdcolortex = ztex = scenefb = decalfb = null;
 			}
 		}
+		wavtex = createWaveNoise( 256);
 		//	サブパスはそれぞれのクラスで設定
 		foreachSubpass( @( p){ p.setupPass( r); });
 		r.bgpass.target = opaquepass.target;
@@ -2007,6 +2054,7 @@ class reg.PBRForwardRendererPass extends SK3DRenderPass
 		shadowpass.performPass( r);
 		//	light prepare pass -> lightidx, lightprm, dfg, ibl, sh, ...
 		litprepass.performPass( r);
+		r.env.wavetex = wavtex;
 		r.env.passfilter = hdcolortex ? 512 : 256;	//	256の場合はtonemapも描画時にやっちゃう
 		opaquepass.performPass( r);
 		r.bgpass.target = opaquepass.target;
@@ -2043,7 +2091,6 @@ class reg.PBRDeferredRendererPass extends SK3DRenderPass
 	g0tex = null;			//	1/1 rgba8
 	g1tex = null;			//	1/1 r32ui
 	g2tex = null;			//	1/1 r32ui
-	g1tex2 = null;			//	1/1 rgba8 : normal blur
 	ztex = null;			//	1/1 d24|d32
 	uztex = null;			//	1/1 r16ui
 	hdcolortex = null;		//	1/1 rgba16f
@@ -2051,6 +2098,7 @@ class reg.PBRDeferredRendererPass extends SK3DRenderPass
 	//	screen space
 	aotex = null;			//	1/2 rgba8
 	olduztex = null;		//	1/1 r16ui : swap
+	wavtex = null;			//	256 rgba8 WaveNoiseテクスチャ
 	
 	basefb = null;			//	g0tex, g1tex, g2tex, ztex
 	lightingfb = null;		//	hdcolortex | hdcolortex,sdcolortex
@@ -2066,7 +2114,6 @@ class reg.PBRDeferredRendererPass extends SK3DRenderPass
 	transpass = null;
 	decalpass = null;
 	copyzpass = null;
-	gblurpass = null;
 	lightingpass = null;
 	//	screen space pass
 	ssaopass = null;		//	SSAOはライトパス
@@ -2095,14 +2142,13 @@ class reg.PBRDeferredRendererPass extends SK3DRenderPass
 		pbrpostpass = reg.PBRPostPass( { postfx:p["postfx"], src:"hdcolortex", target:"sdcolortex" });
 		drawpass = reg.DrawToViewportPass( null);
 		copyzpass = reg.CopyZPass( {});
-		gblurpass = reg.GBlurPass( null);	//	renderhint.blur_quaによって変わる
 		ssspass = reg.SSShadowPass( {});
 		//	SSAO | SSGI
 		if( p["ss"]["gitype"] == 1){
 			lightingpass = reg.PBRLightingPass( {target:"lightingfb", tec:"pbr.deferlighting_gi"});	//	giはaにdiffuse情報
 			ssgipass = reg.SSGIPass( { ztex:"ztex", ...p["ss"], });
 		}else{
-			lightingpass = reg.PBRLightingPass( {target:"lightingfb"});
+			lightingpass = reg.PBRLightingPass( {target:"lightingfb", ssrwater:true});
 			if( p["ss"]["aopow"]){
 				ssaopass = reg.SSAOPass( { ztex:"ztex", target:"aotex", ...p["ss"], });
 			}
@@ -2126,13 +2172,8 @@ class reg.PBRDeferredRendererPass extends SK3DRenderPass
 		transfb = r.createRenderTarget( {color0=hdcolortex, depth=ztex});
 		decalfb = r.createRenderTarget( {color0=sdcolortex, depth=ztex});
 		g0fb = r.createRenderTarget( {color0=g0tex, depth=ztex});
+		wavtex = createWaveNoise( 256);
 		//	screen space
-		gblurpass.enabled = false;// h.pbr_qua >= 2;		//	gblur ボツ。。。
-		if( gblurpass["enabled"]){
-			g1tex2 = r.createRenderTarget( #{w:VP_FULL,h:VP_FULL,fmt:SK_R32UI});
-		}else{
-			g1tex2 = null;
-		}
 		if( ssaopass["enabled"]){
 			aotex = r.createRenderTarget( {w:VP_FULL,h:VP_FULL,fmt:SK_R8});
 		}
@@ -2153,13 +2194,6 @@ class reg.PBRDeferredRendererPass extends SK3DRenderPass
 	//	renderhintが更新されたのでそれを反映する。
 	//	初期化しなおしちゃうと画面効果なんかもリセットされてしまうので、個別に頑張る
 	function updateRenderHint( h, r){
-		gblurpass.enabled = false;// h.pbr_qua >= 2;		//	gblur ボツ。。。
-		if( gblurpass["enabled"]){
-			g1tex2 = r.createRenderTarget( #{w:VP_FULL,h:VP_FULL,fmt:SK_R32UI});
-		}else{
-			g1tex2 = null;
-		}
-		gblurpass?.setupPass( r);	//	必要。。。
 		ssspass?.updateRenderHint( h, r);
 		ssaopass?.updateRenderHint( h, r);
 		pbrpostpass.updateRenderHint( h, r);
@@ -2189,10 +2223,10 @@ class reg.PBRDeferredRendererPass extends SK3DRenderPass
 		if( r.bgpass["enabled"]) r.bgpass.performPass( r);
 		copyzpass.performPass( r);
 		r.env.depthtex = uztex;	//	koko uztex!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-		if( gblurpass["enabled"]) gblurpass.performPass( r);
 		r.env.gtex0 = g0tex;		//	gtex0-2, ztexをここで設定。。。。。。
-		r.env.gtex1 = g1tex2 || g1tex;
+		r.env.gtex1 = g1tex;
 		r.env.gtex2 = g2tex;
+		r.env.wavetex = wavtex;
 		
 		//	SSAO,SSShadowはlightingpassの前に行う。
 		ssaopass?.performPass( r);

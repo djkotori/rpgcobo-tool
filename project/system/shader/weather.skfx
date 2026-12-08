@@ -523,7 +523,7 @@ fs heat_haze
 		const highp float gustdur = 0.4;
 		highp uint gusti = uint( P[0].x / gustfreq) * 73856093u;
 		gusti = hash( gusti);
-		gust *= float( gusti & 1);
+		gust *= float( gusti & 1u);
 		highp float gustphase = mod( P[0].x, gustfreq);
 		highp float gustprogress = clamp( gustphase / gustdur, 0.0, 1.0);
 		highp float gustfront = mix( 1.1, -0.1, gustprogress);

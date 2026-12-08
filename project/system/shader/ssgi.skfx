@@ -39,6 +39,13 @@ param ssgi_pre
 
 fs ssgi_pre
 {
+	highp vec3 unpackGBufferNormal( highp uint u1){
+		highp vec2 enc = vec2( float( u1&4095u)/4095.0, float( (u1>>12u)&2047u)/2047.0);
+		highp vec2 fenc = enc*4.0-2.0;
+		highp float f = dot( fenc, fenc);
+		return vec3( fenc*sqrt( max( 1.0-f*0.25, 0.0)), 1.0-f*0.5);
+	}
+
 	vec4 reproject( sampler2D tex, highp vec3 curwvp){
 		highp vec4 oldwvp = reprojectmat * vec4( curwvp, 1.0);	//	old camera's view pos
 		highp vec4 oldwvpp = pmat * oldwvp; oldwvpp /= oldwvpp.w;
@@ -72,7 +79,9 @@ fs ssgi_pre
 			float v = ceil( max( dif.x, max( dif.y, dif.z))+0.0001);
 			uvec3 udif = uvec3( clamp( dif/v, 0.0, 1.0) * 255.5) << uvec3( 24, 16, 8);
 			uint uex = uint( v-1.0);
-			uint unx = (u1>>2u)&511u, uny = ((u1>>13u)&511u);
+			highp vec3 normal = unpackGBufferNormal( u1);
+			highp uvec2 un = uvec2( clamp( floor( normal.xy*255.5+255.5), vec2( 0.0), vec2( 511.0)));
+			uint unx = un.x, uny = un.y;
 			o0 = udif.x|udif.y|udif.z|(uex<<4u)|(unx>>5u);
 			o1 = (unx<<27)|(uny<<18);
 			frag1 = uvec2( o0, o1);
