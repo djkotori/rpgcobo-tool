@@ -168,6 +168,23 @@ fs overlay
 	}
 }
 
+//	forward lightweight pbrout
+
+param pbrout_forward_lite
+{
+	fragout highp vec4 fragcolor;
+}
+
+fs pbrout_forward_lite
+{
+	vec4 pbrlighting_switch( G g){	//	g ha unpack zumi
+		g.shadow = calcshadow( g.wvp, 0.0, g.n);
+		g.ao = calcao( g.uv);
+		g.sss = vec4( 1.0); // ssshadow( g.uv);	//	tex3 ha fx...
+		setup_standard( g); 
+		return lighting_standard( g);
+	}
+}
 
 //////////////////////////////////////////////////////////////////////////////////////
 //	depth/shadow
@@ -212,7 +229,7 @@ technique def
 	pass {
 		using colorspace;
 		using g, tonemapping, pbrlighting;
-		using pbrout_forward, pbrout_forward_linear;
+		using pbrout_forward_lite, pbrout_forward_linear;
 		using noalpha, collapsefx;
 		DEPTHMASK = OFF;
 		POLYGONOFFSET = 15;
@@ -228,7 +245,7 @@ technique def
 	pass {
 		using colorspace;
 		using g, tonemapping, pbrlighting;
-		using pbrout_forward, pbrout_forward_srgb;
+		using pbrout_forward_lite, pbrout_forward_srgb;
 		using noalpha, collapsefx;
 		DEPTHMASK = OFF;
 		

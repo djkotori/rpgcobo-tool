@@ -84,6 +84,7 @@ param physical
 	uniform highp sampler2D transmittanceTex <id=COLORTEX1, MIN_FILTER=LINEAR, MAG_FILTER=LINEAR, WRAP_S=CLAMP, WRAP_T=CLAMP>;
 	uniform sampler3D noiseTex <id=COLORTEX2, MIN_FILTER=LINEAR, MAG_FILTER=LINEAR, WRAP_S=WRAP, WRAP_T=WRAP, WRAP_R=WRAP>;
 	uniform highp sampler2D skyTex <id=COLORTEX3, MIN_FILTER=LINEAR, MAG_FILTER=LINEAR, WRAP_S=WRAP, WRAP_T=CLAMP>;
+	uniform highp sampler2D clearSkyTex <id=COLORTEX4, MIN_FILTER=LINEAR, MAG_FILTER=LINEAR, WRAP_S=WRAP, WRAP_T=CLAMP>;
 
 	uniform lowp vec4 rdiv <id=UNICOLOR1>;
 
@@ -99,16 +100,15 @@ fs physical_common
 	const highp vec3 BETA_O = vec3( 0.000650, 0.001881, 0.000085);
 
 	highp vec3 rayleighCoefficient(){
-		// Restricted spectral variation, used in both scattering and extinction.
-		highp vec3 deep = vec3(0.35,0.55,1.05);
-		highp vec3 cyan = vec3(0.75,1.30,0.75);
-		return BETA_R*mix(vec3(1.0),Q[0].w < 0.0 ? deep : cyan,abs(Q[0].w));
+		return BETA_R;
 	}
 
 	highp vec3 atmosphereRadianceScale(){
-		// Artistic spectral exposure of scattered light, not of sunlight or cloud reflection.
-		highp vec3 endpoint = Q[0].w < 0.0 ? vec3(0.004,0.012,0.04) : vec3(0.12,0.8,0.42);
-		return exp(log(endpoint)*abs(Q[0].w));
+		highp float tone = clamp(Q[0].w,-1.0,1.0);
+		highp vec3 standard = vec3(0.20,0.27,0.42);
+		return tone < 0.0 ?
+			mix(standard,vec3(0.08,0.15,0.46),-tone) :
+			mix(standard,vec3(0.16,0.34,0.23),tone);
 	}
 
 	highp vec3 scatteringExposure( highp vec3 exposure, highp vec3 illumination){
@@ -196,6 +196,9 @@ fs physical_common
 		highp float opticalDepth = -log(max(throughput.g,1e-6));
 		highp float hazeWeight = 1.0-exp(-2.0*opticalDepth*opticalDepth);
 		highp vec3 diffuse = (1.0-sunlight)*0.12*smoothstep(-0.12,0.15,sun.y);
+		highp float baseMie = exp(-max(altitude(p),0.0)/1.2);
+		highp float boundaryShare = max(density.y-baseMie,0.0)/max(density.y,1e-6);
+		highp vec3 boundaryLight = sunlight;
 		highp float twilight = 1.0-smoothstep(0.02,0.18,sun.y);
 		if (twilight > 0.0) {
 			// Secondary light comes from the illuminated atmosphere, not white light in Earth's shadow.
@@ -203,12 +206,16 @@ fs physical_common
 			highp vec3 diffuseTint = upperSun/max(max(max(upperSun.r,upperSun.g),upperSun.b),1e-6);
 			diffuse = mix(diffuse,vec3(dot(diffuse,vec3(0.2126,0.7152,0.0722)))*diffuseTint,
 				twilight*hazeWeight);
+			boundaryLight = mix(sunlight,upperSun*mix(1.0,cloudVisibility,belowCloud),
+				twilight*smoothstep(0.0,0.12,sun.y));
 		}
+		// Approximate the diffuse light recycled by an optically thick aerosol boundary layer.
+		diffuse += boundaryLight*(hazeWeight*boundaryShare);
 		highp vec3 rayleigh = rayleighCoefficient()*density.x;
 		highp vec3 mie = vec3(0.003996*P[0].w*density.y);
-		// Dense haze recovers brightness without losing the selected sky hue.
+		// Preserve the exposure scale when compensating optically thick haze.
 		highp vec3 skyExposure = atmosphereRadianceScale();
-		highp vec3 hazeExposure = skyExposure/max(max(skyExposure.r,skyExposure.g),skyExposure.b);
+		highp vec3 hazeExposure = skyExposure*1.5;
 		highp vec3 mieExposure = mix(skyExposure,hazeExposure,hazeWeight);
 		highp vec3 directMie = P[1].xyz*mie*
 			mix(mieExposure,scatteringExposure(mieExposure,sunlight),hazeWeight)*sunlight;
@@ -373,12 +380,19 @@ fs cloud_common
 		if (altitude(p) < P[3].y) start = max(start,inner.y);
 		else if (inner.x > 0.0) end = min(end,inner.x);
 		highp vec2 ground = sphereInterval(p,d,EARTH_R);
-		if (P[3].w > 0.5 && ground.x > 0.0) end = min(end,ground.x);
+		if (ground.x > 0.0) end = min(end,ground.x);
 		return vec2(start,max(start,end));
 	}
 
 	highp vec3 skySample( highp vec3 d){
 		return textureLod( skyTex, atmosphereUV(d), 0.0).rgb;
+	}
+
+	highp vec3 groundlessSky( highp vec3 d, highp vec3 background){
+		highp float clearWeight = 1.0-smoothstep(-0.17364818,-0.035,d.y);
+		if (P[3].w > 0.5 || clearWeight <= 0.0) return background;
+		highp vec3 clearSky = textureLod(clearSkyTex,atmosphereUV(d),0.0).rgb;
+		return mix(background,clearSky,clearWeight);
 	}
 
 	highp vec3 fadeGround( highp vec3 color, highp vec3 d, highp float distance){
@@ -400,6 +414,9 @@ fs cloud_common
 fs physical
 {
 	void main(){
+		const highp float SUN_BRIGHTNESS = 0.2;
+		const highp float SKY_BRIGHTNESS = 0.2;
+		const highp float CLOUD_BRIGHTNESS = 0.8;
 		highp vec3 d = skyDirection();
 		highp vec3 p = cameraPosition();
 		highp vec3 sun = normalize( P[0].xyz);
@@ -415,6 +432,7 @@ fs physical
 			highp float distance = hitsGround ? groundHit.x : max(sphereInterval(p,d,EARTH_R+ATMOSPHERE_H).y,0.0);
 			background = integrateAir(p,d,distance,airT);
 		}
+		background = groundlessSky(d,background);
 		highp float angularFootprint = max(length(dFdx(d)),length(dFdy(d)));
 
 		if (hitsGround && P[3].w > 0.5) {
@@ -451,6 +469,7 @@ fs physical
 
 		highp float transmittance = 1.0;
 		highp vec3 cloud = vec3( 0.0);
+		highp vec3 cloudAirRadiance = vec3(0.0);
 		highp vec3 cloudGlare = vec3(0.0);
 		highp vec2 interval = cloudInterval(p,d);
 		highp float start = interval.x, end = interval.y;
@@ -466,15 +485,17 @@ fs physical
 			highp vec3 endAirGlare = cloudAirGlare;
 			for (int j=0; j<4; ++j)
 				airSegment(p+d*(start+(end-start)*float(j)*0.25),d,(end-start)*0.25,endAir,endAirT,endAirGlare);
-			highp vec3 layerSunlight = P[1].xyz*sunTransmittance(p+d*((start+end)*0.5),sun);
+			highp vec3 layerSunlight = P[1].xyz*sunTransmittance(p+d*((start+end)*0.5),sun) * SUN_BRIGHTNESS;
 			highp vec3 nightLight = nightIllumination();
 			// A shifted sample must not turn a sharp sunrise gradient into a Bayer lighting pattern.
 			highp float twilight = 1.0-smoothstep(0.04,0.08,abs(sun.y));
 			highp float jitter = mix(cloudJitter(),0.5,twilight);
+			highp float horizon = 1.0-smoothstep(0.12,0.55,abs(d.y));
 			for (int i=0; i<steps; ++i) {
-				highp float fraction = (float(i)+jitter*0.5)/float(steps);
+				highp float fraction = (float(i)+mix(jitter*0.5,0.5,horizon))/float(steps);
 				highp vec3 samplePos = p+d*(start+fraction*(end-start));
 				highp float footprint = angularFootprint*(start+fraction*(end-start))*2.5/P[3].x;
+				footprint = max(footprint,horizon*ds*1.25/P[3].x);
 				highp float density = cloudDensityFiltered(samplePos,footprint);
 				if (density > 0.001) {
 					highp float h = clamp((altitude(samplePos)-P[3].y)/P[3].z,0.0,1.0);
@@ -488,14 +509,15 @@ fs physical
 					highp vec3 sunlight = layerSunlight;
 					if (twilight > 0.0) sunlight = mix(layerSunlight,
 						P[1].xyz*sunTransmittance(samplePos,sun),twilight);
-					highp vec3 source = (dawnScattering(sunlight*multi*mix(0.45,1.3,facing),sun) + ambient*mix(0.25,0.65,h) +
-						nightLight/(4.0*SKY_PI))*0.25;
+					highp vec3 source = (dawnScattering(sunlight*multi*mix(0.45,1.3,facing),sun) +
+						ambient*mix(0.25,0.65,h))*0.5 + nightLight*(0.25/(4.0*SKY_PI));
 					// RPG exposure convention: cloud diffuse luminance stays below 1.
 					highp float luminance = dot(source,vec3(0.2126,0.7152,0.0722));
 					source *= 0.65/(0.65+luminance);
 					highp float segmentT = exp(-density*CLOUD_EXTINCTION*ds);
-					cloud += transmittance*(1.0-segmentT)*
-						(source*mix(cloudAirT,endAirT,fraction)+mix(cloudAir,endAir,fraction));
+					highp float weight = transmittance*(1.0-segmentT);
+					cloud += weight*source*mix(cloudAirT,endAirT,fraction);
+					cloudAirRadiance += weight*mix(cloudAir,endAir,fraction);
 					cloudGlare += transmittance*(1.0-segmentT)*mix(cloudAirGlare,endAirGlare,fraction);
 					transmittance *= segmentT;
 					if (transmittance < 0.005) break;
@@ -503,7 +525,8 @@ fs physical
 			}
 		}
 		// Reuse view opacity to approximate the cloud shadow on foreground solar forward scattering.
-		highp vec3 color = background*transmittance+cloud-cloudGlare*(1.0-transmittance);
+		highp vec3 color = SKY_BRIGHTNESS*(background*transmittance+cloudAirRadiance-
+			cloudGlare*(1.0-transmittance)) + CLOUD_BRIGHTNESS*cloud;
 		highp float peak = max(max(color.r,color.g),color.b);
 		color *= min(1.0,100.0/max(peak,1e-6));
 		fragcolor = vec4( max(color,vec3(0.0)), 1.0);

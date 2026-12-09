@@ -164,7 +164,7 @@ RPGSystem.ui ..
 			}
 			"back" : @( e){
 				playSound( "SE004");
-				return e;
+				return {id="back"};
 			}
 		});
 		switch( ev.id){

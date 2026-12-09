@@ -1425,27 +1425,27 @@ class reg.LightPreparePass extends SK3DRenderPass
 		(litidxtex = Texture()).create3D( liw, lih, lid, SK_RG32UI, 0);
 	}
 	
-	//	shは、iblと同じファイル名の.sh9ファイルで存在するものとする。無いならsh生成シェーダを使って動的に生成する。
-	//	生成はGPUで行われ、フレームを遅延すれば非同期にできる。でもふつうはsh9もあるはずなので無理に最適化しないで良し。
+	//	IBLテクスチャを設定する。通常はKTXファイルを使用する。
 	function setIBLTexture( r){
-		local data = r.loadData();
-		local img = skLoadImage( data, null);
-		local tex = null, shdata = null;
+		// local data = r.loadData();
+		// local img = skLoadImage( data, null);
+		// local tex = null, shdata = null;
 		// printf( "setIBLTexture METADATA!!!!!?????????????????????? %S %S\n", img.metadata, r.path);
-		if( img.metadata){
-			// printf( "setIBLTexture METADATA!!!!!!!!!!!!!!!!!! %S\n", img.metadata.asText());
-			try{
-				shdata = decodeJSON( img.metadata)["sh"];
-				// printf( "shdatashdatashdatashdatashdata!!!!!!!!!!!!!!!!!! %S\n", encodeJSON( shdata, 1));
-			}catch( ex){
-				printexception( ex);
-			}
-		}
-		tex = Texture();
-		tex.load( img);
-		tex.ref = weakref( r);
-		ibltex = tex;
-		if( shdata) sh.setFloats( shdata);
+		// if( img.metadata){
+		// 	// printf( "setIBLTexture METADATA!!!!!!!!!!!!!!!!!! %S\n", img.metadata.asText());
+		// 	try{
+		// 		shdata = decodeJSON( img.metadata)["sh"];
+		// 		// printf( "shdatashdatashdatashdatashdata!!!!!!!!!!!!!!!!!! %S\n", encodeJSON( shdata, 1));
+		// 	}catch( ex){
+		// 		printexception( ex);
+		// 	}
+		// }
+		// tex = Texture();
+		// tex.load( img);
+		// tex.ref = weakref( r);
+		// ibltex = tex;
+		// if( shdata) sh.setFloats( shdata);
+		ibltex = ::getTexture( r);
 	}
 	
 	//
@@ -2035,7 +2035,7 @@ class reg.PBRForwardRendererPass extends SK3DRenderPass
 				hdcolortex = sdcolortex = ztex = scenefb = decalfb = null;
 			}
 		}
-		wavtex = createWaveNoise( 256);
+		wavtex = #createWaveNoise( 256);
 		//	サブパスはそれぞれのクラスで設定
 		foreachSubpass( @( p){ p.setupPass( r); });
 		r.bgpass.target = opaquepass.target;
@@ -2172,7 +2172,7 @@ class reg.PBRDeferredRendererPass extends SK3DRenderPass
 		transfb = r.createRenderTarget( {color0=hdcolortex, depth=ztex});
 		decalfb = r.createRenderTarget( {color0=sdcolortex, depth=ztex});
 		g0fb = r.createRenderTarget( {color0=g0tex, depth=ztex});
-		wavtex = createWaveNoise( 256);
+		wavtex = #createWaveNoise( 256);
 		//	screen space
 		if( ssaopass["enabled"]){
 			aotex = r.createRenderTarget( {w:VP_FULL,h:VP_FULL,fmt:SK_R8});

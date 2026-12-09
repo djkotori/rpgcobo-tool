@@ -118,7 +118,7 @@ fs err
 
 	void main(){
 		const vec3 R = XC( 0xff0000), B = XC( 0x0000ff);
-		mediump vec4 pix = mix( vec4( R, 1.0), vec4( B, 1.0), bayer4( gl_FragCoord.xy/4));
+		mediump vec4 pix = mix( vec4( R, 1.0), vec4( B, 1.0), bayer4( gl_FragCoord.xy/4.0));
 		FRAGOUT
 	}
 }

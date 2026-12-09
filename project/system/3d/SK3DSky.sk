@@ -153,7 +153,7 @@ class SK3DSkies.physical extends SK3DSky
 		{ pid="time", lbl={ja:"時刻",en:"Time"}, type=SCALAR, range=(0.0,24.0), defval=10.0, q=100, ui="bar"},
 		{ pid="azimuth", lbl={ja:"太陽の方位",en:"Sun azimuth"}, type=SCALAR, range=(-180.0,180.0), defval=40.0, q=1, ui="bar"},
 		{ pid="haze", lbl={ja:"霞",en:"Haze"}, type=SCALAR, range=(1.0,6.0), defval=1.5, q=100, ui="bar"},
-		{ pid="skyTone", lbl={ja:"空色 (深青～青緑)",en:"Sky tone (deep blue / cyan)"}, type=SCALAR, range=(-1.0,1.0), defval=-0.45, q=100, ui="bar"},
+		{ pid="skyTone", lbl={ja:"空色 (深青～青緑)",en:"Sky tone (deep blue / cyan)"}, type=SCALAR, range=(-1.0,1.0), defval=0.0, q=100, ui="bar"},
 		{ pid="coverage", lbl={ja:"雲の量",en:"Cloud coverage"}, type=SCALAR, range=(0.0,1.0), defval=0.2, q=100, ui="bar"},
 		{ pid="cloudDensity", lbl={ja:"雲の密度・厚さ",en:"Cloud density / thickness"}, type=SCALAR, range=(0.1,3.0), defval=1.0, q=100, ui="bar"},
 		{ pid="cloudScale", lbl={ja:"雲の大きさ",en:"Cloud scale"}, type=SCALAR, range=(0.1,5.0), defval=2.5, q=100, ui="bar"},
@@ -167,7 +167,7 @@ class SK3DSkies.physical extends SK3DSky
 	time = 12.0;
 	azimuth = 40.0;
 	haze = 1.5;
-	skyTone = -0.45;
+	skyTone = 0.0;
 	coverage = 0.2;
 	cloudDensity = 1.0;
 	cloudScale = 2.5;
@@ -180,12 +180,18 @@ class SK3DSkies.physical extends SK3DSky
 	autoSun = true;
 	transmittanceTex = null;
 	atmosphereTex = null;
+	clearTransmittanceTex = null;
+	clearAtmosphereTex = null;
 	transmittanceMaterial = null;
 	atmosphereMaterial = null;
+	clearTransmittanceMaterial = null;
+	clearAtmosphereMaterial = null;
 	_lutHaze = -1.0;
-	_lutTone = 2.0;
 	_atmosphereP = null;
 	_atmosphereTone = 2.0;
+	_clearAtmosphereP = null;
+	_clearAtmosphereTone = 2.0;
+	_clearTransmittanceReady = false;
 	_oldViewport = null;
 
 	static function tostring( v){
@@ -255,16 +261,26 @@ class SK3DSkies.physical extends SK3DSky
 		transmittanceMaterial.miscmat1 = Matrix();
 		atmosphereMaterial = ::SK3DRenderPass.createMaterial("sky.atmosphere");
 		atmosphereMaterial.miscmat1 = Matrix();
+		clearTransmittanceMaterial = ::SK3DRenderPass.createMaterial("sky.transmittance");
+		clearTransmittanceMaterial.miscmat1 = Matrix();
+		clearAtmosphereMaterial = ::SK3DRenderPass.createMaterial("sky.atmosphere");
+		clearAtmosphereMaterial.miscmat1 = Matrix();
 		transmittanceTex = Texture(); transmittanceTex.create(256,64,SK_R11G11B10F,0);
-		atmosphereTex = Texture(); atmosphereTex.create(512,256,SK_R11G11B10F,0);
+		atmosphereTex = Texture(); atmosphereTex.create(256,128,SK_R11G11B10F,0);
+		clearTransmittanceTex = Texture(); clearTransmittanceTex.create(256,64,SK_R11G11B10F,0);
+		clearAtmosphereTex = Texture(); clearAtmosphereTex.create(256,128,SK_R11G11B10F,0);
 		tex = Texture(); tex.create(width,width/2,SK_R11G11B10F,0);
 		m.tex0 = atmosphereMaterial.tex0 = transmittanceTex;
 		m.tex1 = _createnoise3d();
 		m.tex2 = atmosphereTex;
+		m.tex3 = clearAtmosphereTex;
+		clearAtmosphereMaterial.tex0 = clearTransmittanceTex;
 		_lutHaze = -1.0;
-		_lutTone = 2.0;
 		_atmosphereP = null;
 		_atmosphereTone = 2.0;
+		_clearAtmosphereP = null;
+		_clearAtmosphereTone = 2.0;
+		_clearTransmittanceReady = false;
 		_updateSun();
 	}
 
@@ -336,10 +352,9 @@ class SK3DSkies.physical extends SK3DSky
 		transmittanceMaterial.miscmat1.set(m.miscmat1);
 		atmosphereMaterial.miscmat0.set(m.miscmat0);
 		atmosphereMaterial.miscmat1.set(m.miscmat1);
-		if (_lutHaze != haze || _lutTone != skyTone) {
+		if (_lutHaze != haze) {
 			_draw(transmittanceMaterial,transmittanceTex, 0, 1);
 			_lutHaze = haze;
-			_lutTone = skyTone;
 		}
 		local atmosphereDirty = !_atmosphereP || _atmosphereTone != skyTone;
 		if (!atmosphereDirty) for (local i=0; i<16; ++i) {
@@ -350,6 +365,27 @@ class SK3DSkies.physical extends SK3DSky
 			if (!_atmosphereP) _atmosphereP = Matrix();
 			_atmosphereP.set(m.miscmat0);
 			_atmosphereTone = skyTone;
+		}
+		if (!ground) {
+			clearTransmittanceMaterial.miscmat0.set(m.miscmat0);
+			clearTransmittanceMaterial.miscmat0[3] = 1.0;
+			clearTransmittanceMaterial.miscmat1.set(m.miscmat1);
+			clearAtmosphereMaterial.miscmat0.set(clearTransmittanceMaterial.miscmat0);
+			clearAtmosphereMaterial.miscmat1.set(m.miscmat1);
+			if (!_clearTransmittanceReady) {
+				_draw(clearTransmittanceMaterial,clearTransmittanceTex, 0, 1);
+				_clearTransmittanceReady = true;
+			}
+			local clearDirty = !_clearAtmosphereP || _clearAtmosphereTone != skyTone;
+			if (!clearDirty) for (local i=0; i<16; ++i) {
+				if (_clearAtmosphereP[i] != clearAtmosphereMaterial.miscmat0[i]) { clearDirty = true; break; }
+			}
+			if (clearDirty) {
+				_draw(clearAtmosphereMaterial,clearAtmosphereTex, 0, 1);
+				if (!_clearAtmosphereP) _clearAtmosphereP = Matrix();
+				_clearAtmosphereP.set(clearAtmosphereMaterial.miscmat0);
+				_clearAtmosphereTone = skyTone;
+			}
 		}
 		_draw(m,tex, i, n);
 	}

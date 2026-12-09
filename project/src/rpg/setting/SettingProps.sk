@@ -441,11 +441,11 @@ local bgpropdef(){
 			local ed = ::skstudio.editor;
 			local skychk = ed.canvas.skychk.isSelected();
 			ed.canvas.skychk.setSelected( true);
-			ed.canvas.refreshLinkedWeather( ed.data["weather"]);
+			ed.canvas.setBackground( ed.data["bg"]);
 			local ret = PropertyEditPopup.run( null, this, data);
 			if( !skychk){
 				ed.canvas.skychk.setSelected( skychk);
-				ed.canvas.refreshLinkedWeather( null);
+				ed.canvas.setBackground( ed.data["bg"]);
 			}
 			return ret;
 		}

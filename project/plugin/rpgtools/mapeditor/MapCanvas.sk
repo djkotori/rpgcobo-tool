@@ -142,6 +142,8 @@ class MapCanvas extends CanvasBehavior
 		skyboxbgpass = RPGStage.createBackground( bg);
 		if( skychk.isSelected()){
 			view.renderer.bgpass = skyboxbgpass;
+		}else{
+			view.renderer.bgpass = colorbgpass;
 		}
 		view.repaint();
 	}

@@ -680,7 +680,7 @@ vs particle
 		highp float t0 = rndf( seed, 1000.0), freq = 20.0 * (1.0+rndf( seed*12345u, 1.0)), tr = 0.1 * (1.0+rndf( seed*54321u, 1.0));
 		highp float t1 = (time + t0) / freq;
 		highp float t = fract( t1) / tr;
-		highp uint tseed = hash( seed*31u + uint( t1)*113);	//	
+		highp uint tseed = hash( seed*31u + uint( t1)*113u);	//	
 		e.wp = wp0;
 		e.size = vec2( P[0].w * (0.95 + 0.1 * rndf( tseed, 1.0)));
 		e.rot = 0.0;

@@ -445,7 +445,7 @@ class SK3DObject extends SK3DRenderNode
 		foreach( c in children){
 			c.removedFromScene( s);
 		}
-		if( b3body){
+		if( b3body && s.b3world){
 			s.b3world.removeBody( b3body);
 		}
 		scn = null;
@@ -1176,8 +1176,15 @@ class SK3DObject extends SK3DRenderNode
 	//	
 	function enablePhysicalBones(){
 		if( enablepbone && !mutepbone ) return;
-		if( !scn || !scn.getB3World() ) return;
 		if( !mesh || !mesh.rbdataset) return;
+		{
+			local userb = false;
+			foreach( rb in mesh.rbdataset){
+				if( rb["shapes"] || rb["dynamic"]){ userb = true; break; }
+			}
+			if( !userb) return;
+		}
+		if( !scn || !scn.getB3World() ) return;
 		enablepbone = true;
 		mutepbone = false;
 
