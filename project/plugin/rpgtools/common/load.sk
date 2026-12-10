@@ -1,4 +1,5 @@
 runsk( "rpgtooldict.sk");
+runsk( "PrereserveShaders.sk");
 runsk( "ConfigResource.sk");
 runsk( "RPGToolMesh.sk");
 runsk( "RPGPropertyBehaviors.sk");

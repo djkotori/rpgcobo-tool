@@ -135,6 +135,14 @@ function loadPlugin( args, opt){
 		::mcpserv.bind();
 	}, 0);
 
+
+	//	事前予約用のシェーダー読み込み。シェーダーコンパイルを高速化する。ただ、あまりファイルが多くなると逆に遅くなるかも。。。
+	preReserveShaders();
+
+	module.hookAction( "editor_closing", @(){
+		saveReserveShaders();
+	}, 1123);
+
 	return true;
 }
 

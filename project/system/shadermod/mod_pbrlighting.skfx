@@ -666,6 +666,6 @@ vs pbrout_error
 fs pbrout_error
 {
 	void main(){
-		fragcolor = mix( vec4( 1.0, 0.0, 0.0, 1.0), vec4( 0.0, 0.0, 1.0, 1.0), bayer4( gl_FragCoord.xy/4));
+		fragcolor = mix( vec4( 1.0, 0.0, 0.0, 1.0), vec4( 0.0, 0.0, 1.0, 1.0), bayer4( gl_FragCoord.xy/4.0));
 	}
 }
