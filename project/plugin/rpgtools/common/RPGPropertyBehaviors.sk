@@ -1600,6 +1600,7 @@ class PropertyBehaviors.Message extends PropertyBehavior
 			{ id="style", lbl=RichText( "[I]Italic"), val="[I]", func=ctxfunc},
 			{ id="style", lbl=RichText( "[M]Mono Script"), val="[M]", func=ctxfunc},
 		];
+		local fonts = ResEditorFont.sysfontdef.fontlist.map( @( v)+{ id="font", lbl=RichText( "[f:"..v.name.."]"..v.lbl), val="[f:"..v.name.."]", func=ctxfunc });
 		local sizes = [
 			{ id="size", lbl=RichText( "[+6]$T.lbl_size+6"), val="[+6]", func=ctxfunc},
 			{ id="size", lbl=RichText( "[+4]$T.lbl_size+4"), val="[+4]", func=ctxfunc},
@@ -1622,7 +1623,7 @@ class PropertyBehaviors.Message extends PropertyBehavior
 			{ id="textrun", lbl="${T.lbl_speed} =", val="[=]", func=ctxfunc},
 			{ id="textrun", lbl="${T.lbl_speed} <", val="[<]", func=ctxfunc},
 		];
-		local anilist = RPG3DObject.animelistmap.leg2.map( @( v)+{ id="anime", icon=v["icon"] lbl="$T.anim_"..v.id, val=v, func=ctxfunc });
+		local anilist = RPG3DObject.animelistmap.leg2.map( @( v)+{ id="anime", icon=v["icon"], lbl="$T.anim_"..v.id, val=v, func=ctxfunc });
 		
 		local actions = [
 			{ id="action", lbl="$T.lbl_effect", icon="\ue3e7" restype="efx", func=ctxfunc},
@@ -1633,6 +1634,7 @@ class PropertyBehaviors.Message extends PropertyBehavior
 		//
 		local a = [
 			{ id="style", lbl="$T.lbl_text$T.lbl_style", func=ctxfunc, submenu=styles },
+			{ id="font", lbl="$T.lbl_font", func=ctxfunc, submenu=fonts },
 			{ id="size", lbl="$T.lbl_font$T.lbl_size", func=ctxfunc, submenu=sizes },
 			{ id="color", lbl="$T.lbl_font$T.lbl_color", func=ctxfunc, submenu=colors },
 			{ id="textrun", lbl="$T.lbl_textrun", func=ctxfunc, submenu=textruns },

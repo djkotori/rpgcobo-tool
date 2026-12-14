@@ -1397,7 +1397,7 @@ class PropertyBehaviors.TextStyle extends PropertyBehavior
 		fontmap = ::Fonts.getFonts();
 		local fa = [];
 		foreach( i, f in fontmap){
-			local rt = RichText( "[f%S]%S" % (i, f.lbl));
+			local rt = RichText( "[f:%S]%S" % (i, f.lbl));
 			fa .. {...f, lbl=rt, val=i};
 		}
 		//

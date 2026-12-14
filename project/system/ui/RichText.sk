@@ -136,7 +136,7 @@ class RichText
 				if( n){
 					f = ::Fonts.get( n);
 				}else{
-					f = ::Fonts.get( tag.substring( 1));
+					if( tag[1]==':') f = ::Fonts.get( tag.substring( 2));
 				}
 				if( f){
 					(attr = clone attr).font = f; tb.setAttribute( attr, pos);
@@ -166,7 +166,7 @@ class RichText
 
 
 local chrset = function( s){ local t = {}; foreach( c in s) t[c] <- true; return t; }
-local istag = chrset( "_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-#*/.<>= ");
+local istag = chrset( "_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-#*/.<>=: ");
 
 //	※emojiエンコードをした状態で行う。ここで得た文字列はutf8などにエンコードしようとするとエラーが起きる。
 class TagProsessor
