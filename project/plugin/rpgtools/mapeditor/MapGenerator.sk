@@ -1550,12 +1550,14 @@ class MapGenerator
 					for( local y = y0;y < bw.h;y++){
 						local wall = Math.max( rows[y][a-1], rows[y][b+1]);
 						if( wall >= deep) break;
-						local open = true;
+						local open = true, rowvolume = 0;
 						for( local u = a;u <= b && open;u++){
-							if( rows[y][u] < wall+2) open = false;
-							else volume += rows[y][u]-wall;
+							//	扉は jamb の奥行きに置くので、そこもすべての段で通れること
+							if( rows[y][u] < Math.max( wall, jamb)+2) open = false;
+							else rowvolume += rows[y][u]-wall;
 						}
 						if( !open) break;
+						volume += rowvolume;	//	全体が穴の段だけを大きさに数える
 						height++;
 					}
 					if( height < 3 || volume <= bestvolume) continue;
