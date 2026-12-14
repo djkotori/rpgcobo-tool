@@ -4,14 +4,15 @@ Font.lbl <- null;
 class Fonts
 {
 	static inifonts = [
-		{ name="ui", path="/system/asset/mplus-1c-medium.ttf", lbl="UI Gothic" },
-		{ name="mono", path="/system/asset/MartianMono-Light.ttf", lbl="Mono Round" },
+		{ name="ui", path="/system/asset/mplus-1c-medium.ttf", lbl="System-UI" },
+		{ name="script", path="/system/asset/CommitMono-400-Regular.otf", lbl="Mono-Script", scale=1.04 },	//	微妙にサイズ拡大
+		{ name="mono", path="/system/asset/MartianMono-Light.ttf", lbl="Mono-Round" },
 		{ name="icon", path="/system/asset/MaterialIcons-Regular.ttf", lbl="\ue23f\uea15\ue836\uf003"},
-		{ name="script", path="/system/asset/CommitMono-400-Regular.otf", lbl="Mono Script", scale=1.04 },	//	微妙にサイズ拡大
 	];
 	scanfonts = ["/font","/resource/font"];
 	
-	fonts = null;
+	deffont = "ui";
+	fonts = null;			//	{name:{lbl,font}}
 	scanned = false;
 	
 	constructor(){
@@ -20,16 +21,16 @@ class Fonts
 	
 	function get( name){
 		if( !scanned) scanFonts();
-		local f = fonts[name];
-		return f;
+		local f = fonts[name] || fonts[deffont];
+		return f["font"];
 	}
 	
 	function registerFont( f){
-		local r = getResource( f.path);
-		local font = getFont( r, f["scale"]??1.0, f["facemap"][::lang.code]??0);
-		fonts[f.name] <- font;
-		font.name = f.name;
-		font.lbl = f.lbl;
+		local lc = ::lang.code;
+		local t = ::lang( f) || f;
+		local r = getResource( t.path);
+		local font = getFont( r, t["scale"]??1.0, f["facemap"][lc]??0);
+		fonts[f.name] <- { lbl=f.lbl, font=font, name=f.name };
 		printf( "Font registered : %S\n", f.name);
 	}
 	
@@ -37,14 +38,12 @@ class Fonts
 		if( !scanned){
 			scanFonts();
 		}
-		local a = [];
-		foreach( f in fonts) a .. f;
-		a.sort();
-		return a;
+		return clone fonts;
 	}
 
 	function scanFonts(){
 		scanned = true;
+		fonts = {};
 		foreach( p in scanfonts){
 			registerFonts( p, false);
 		}
@@ -84,6 +83,7 @@ class Fonts
 		local lr = res.getResource( "fonts.json");
 		if( lr){
 			local t = decodeJSON( lr.loadData());
+			if( t["fontlist"]) t = t["fontlist"];
 			foreach( f in t){
 				local name = f.name;
 				if( !replace && fonts[name]) continue;
@@ -102,8 +102,8 @@ class Fonts
 					local name = r.name.substring( 0, i);
 					if( !replace && fonts[name]) continue;
 					local font = getFont( r);
-					font.name = name;
-					fonts[name] <- font;
+					// font.name = name;
+					fonts[name] <- { lbl=name, font=font, name=name };
 					printf( "Font registered : %S\n", name);
 					break;
 				}
@@ -112,21 +112,29 @@ class Fonts
 		}
 	}
 
+	static fontcache = {};
+
+	static function clearFontCache(){
+		Table.clear( fontcache);
+	}
+
 	static function getFont( res, scale=1.0, faceidx=0){
 		if( typeof( res) == SS_STRING){
 			res = ::getResource( res);
 		}
-		if( !res.userdata){
+		local key = res.path .. ":" .. scale .. ":" .. faceidx;
+		if( !fontcache[key]){
 			try{
 				local font = Font( res.loadData(), scale, faceidx);
 				res.flush();
-				res.userdata = font;
+				fontcache[key] <- font;
 			}catch( ex){
+				printexception( ex);
 				res.flush();
 				return null;
 			}
 		}
-		return res.userdata;
+		return fontcache[key];
 	}
 }
 

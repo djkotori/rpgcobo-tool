@@ -273,6 +273,7 @@ class GameResourceResource extends Resource
 		"map_vox" : ("\uf11d",0x99ffaaff),
 		"map_asset" : ("\uea09",0x99ffaaff),
 		"icon" : ("\ue545",0x99ffaaff),
+		"font" : ("\ue167",0x99ffaaff),
 		"uimap" : ("\ue1bd",0x99ffaaff),
 		"bgm" : ("\ue521",0x99ffaaff),
 		"snd" : ("\ue7f4",0x99ffaaff),
@@ -400,6 +401,7 @@ local initConfigResource(){
 	x.list .. GameResourceResource( x, "map_vox", "$T.side_res_map_vox", "\ue8b8");
 	x.list .. GameResourceResource( x, "efx", "$T.side_res_efx", "\ue8b8");
 	x.list .. GameResourceResource( x, "icon", "$T.side_res_icon", "\ue545");
+	x.list .. GameResourceResource( x, "font", "$T.side_res_font", "\ue167");
 	x.list .. GameResourceResource( x, "snd", "$T.side_res_snd", "\ue8b8");
 	x.list .. GameResourceResource( x, "bgm", "$T.side_res_bgm", "\ue8b8");
 	x.list .. GameResourceResource( x, "voice", "$T.side_res_voice", "\ue029");

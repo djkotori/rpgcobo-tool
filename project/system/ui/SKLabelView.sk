@@ -1,6 +1,8 @@
 
 import SKViewPropertyID;
 
+FontAttribute.fontname <- null;
+
 class SKLabelView extends SKView
 {
 	static isdir = true;		//	
@@ -16,7 +18,7 @@ class SKLabelView extends SKView
 	_defer = false;					//	bool : 内部計算を後回しモード
 
 	constructor( s="", a=null){
-		fontattr = a || #FontAttribute( Fonts.get( "ui"), 12, 0xffffffff, SK_FONT_BOLD);
+		fontattr = a || #FontAttribute( Fonts.get( "ui"), 12, 0xffffffff, SK_FONT_BOLD){ fontname="ui"; };
 		text = s;
 		textbox = TextBox( fontattr);
 		if( s != "") setText( s);
@@ -294,7 +296,7 @@ class SKLabelView extends SKView
 
 	static function attrToStyleData( fontattr){
 		local t = {
-			fontname=fontattr.font.name, fontsize=fontattr.size, fontflags=fontattr.flags,
+			fontname=fontattr.fontname, fontsize=fontattr.size, fontflags=fontattr.flags,
 		}
 		if( fontattr.strokecolor != 0xff) t.strokecolor <- fontattr.strokecolor;
 		if( fontattr.strokesize) t.strokesize <- fontattr.strokesize;
@@ -307,6 +309,7 @@ class SKLabelView extends SKView
 
 	static function attrFromStyleData( t, c0){
 		local fa = FontAttribute( ::Fonts.get( t.fontname), t.fontsize, c0, t.fontflags);
+		fa.fontname = t.fontname;
 		fa.strokecolor = t["strokecolor"] ?? 0xff;
 		fa.strokesize = t["strokesize"] | 0;
 		fa.strokex = t["strokex"] | 0;
@@ -320,7 +323,7 @@ class SKLabelView extends SKView
 class SKTipsLabelView extends SKLabelView
 {
 	constructor( s="", a=null){
-		super( s, a || #FontAttribute( Fonts.get( "ui"), 14, 0xddddddff, 0))
+		super( s, a || #FontAttribute( Fonts.get( "ui"), 14, 0xddddddff, 0){ fontname="ui"; })
 	}
 
 	function resetAttribute(){

@@ -24,6 +24,7 @@ class Dialogs
 			g.anime( -1);
 			chk.addEventListener( ACTION_EVENT, @( e) g.anime( chk.isSelected()?0:-1));
 		}
+		if( p["prefunc"]) p.prefunc( v);
 		dlg.show();
 		return dlg.ret ? (chk?.isSelected() ? 2 : 1) : 0;
 	}

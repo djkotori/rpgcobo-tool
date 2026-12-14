@@ -45,7 +45,7 @@ class TabsBehavior
 
 	function actionevent( e){
 		local ti = /*(e.src["name"]=="btn") && */e.src["ref"];
-		if( typeof( ti) == SS_INTEGER){
+		if( typeof( ti) == SS_INTEGER || ti){
 			e.consume();
 			selectTab( ti);
 			listview.postActionEvent( ti, 0, e.modifiers);

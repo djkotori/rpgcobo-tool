@@ -1304,6 +1304,7 @@
 	"side_res_snd"						: {"ja":"効果音", "en":"Sound Effect"}
 	"side_res_voice"					: {"ja":"ボイス", "en":"Voice"}
 	"side_res_icon"						: {"ja":"アイコン", "en":"Icon"}
+	"side_res_font"						: {"ja":"フォント", "en":"Font"}
 	"side_res_uimap"					: {"ja":"UI", "en":"UI"}
 	"side_res_chara_etc"				: {"ja":"キャラ一般", "en":"Chara Etc"}
 
@@ -1319,6 +1320,7 @@
 	"side_res_tips_snd"					: {"ja":"効果音を編集します", "en":"Edit the sound effects."}
 	"side_res_tips_voice"				: {"ja":"キャラのセリフや行動に対応するボイスを編集します", "en":"Edit the voice corresponding to the character's lines and actions."}
 	"side_res_tips_icon"				: {"ja":"アイテムや属性などのアイコンを編集します", "en":"Edit the icons for items and attributes, etc."}
+	"side_res_tips_font"				: {"ja":"ゲームで使用されるフォントを編集します", "en":"Edit the fonts used in the game."}
 	"side_res_tips_uimap"				: {"ja":"ゲームで使用されるUI(ゲーム画面)を編集します", "en":"Edit the UI(game screen) used in the game."}
 
 	"lbl_voxel"							: {"ja":"ボクセル", "en":"Voxel"}
@@ -1373,6 +1375,33 @@
 	"confirm_importimg"					: {"ja":"イメージをインポートしますか？", "en":"Do you want to import an image?"}
 	"check_convert_webp"				: {"ja":"WebPに変換(推奨)", "en":"Convert to WebP (recommended)"}
 	"dlg_3dimport"						: {"ja":"3Dモデルのインポート", "en":"Import 3D Model"}
+	"lbl_fontimport"					: {"ja":"フォントのインポート", "en":"Import Font"}
+	"lbl_import_done"					: {"ja":"インポートが成功しました。", "en":"Import was successful."}
+	"text_fontpreview"					: {
+		"ja":"RPG-Cobo でゲーム開発の世界が広がります。1234567890",
+		"ko":"RPG-Cobo로 게임 개발의 세계가 펼쳐집니다. 1234567890",
+		"zh-CN":"RPG-Cobo 拓展了游戏开发的世界。 1234567890",
+		"zh-TW":"RPG-Cobo 拓展了遊戲開發的世界。 1234567890",
+		"en":"RPG-Cobo expands the world of game development. 1234567890",
+		"de":"RPG-Cobo erweitert die Welt der Spieleentwicklung. 1234567890",
+		"es":"RPG-Cobo expande el mundo del desarrollo de juegos. 12345678901",
+	}
+	"fontdesc_rpg_ui"					: {
+		"ja":"画面上の色々なテキストに使用される、標準的なフォントです。\n[W]※なるべく文字数の多い、全ての言語を表示できるフォントを使用してください。",
+		"en":"This is the standard font used for various texts on the screen. \n[W]*Please use a font that can display all languages with as many characters as possible.",
+	},
+	"fontdesc_rpg_serif"				: {
+		"ja":"主に会話メッセージなどに使用される、セリフ用のフォントです。\n[W]※なるべく文字数の多い、全ての言語を表示できるフォントを使用してください。",
+		"en":"This is the serif font mainly used for conversation messages, etc. \n[W]*Please use a font that can display all languages with as many characters as possible.",
+	},
+	"fontdesc_mono_script"				: {
+		"ja":"等角フォントで、数字や英語を見やすく表示するフォントです。\n[W]※英数字の等角フォントを使用してください。",
+		"en":"This is a monospaced font that makes numbers and English text easy to read. \n[W]*Please use a monospaced font for alphanumeric characters.",
+	},
+	"fontdesc_mono_round"				: {
+		"ja":"等角フォントで、デザイン性のある数字や英語を表示するフォントです。\n[W]※英数字の等角フォントを使用してください。",
+		"en":"This is a monospaced font with a design-oriented style that displays numbers and English text. \n[W]*Please use a monospaced font for alphanumeric characters.",
+	}
 
 	"lbl_baseui"						: {"ja":"ベースとなるUI", "en":"Base UI"}
 	"lbl_langui"						: {"ja":"使用するUIの選択(言語ごと)", "en":"Select UI to use (by language)"}
@@ -1407,7 +1436,9 @@
 	"pop_mot_copied"					: {"ja":"モーションファイルが複製されました。", "en":"The motion files have been copied."}
 	"error_import_mdl"					: {"ja":"モデルのインポート中にエラーが発生しました", "en":"An error occurred while importing the model."}
 	"tmpl_import_override"				: {"ja":"$v は既に存在します。\n上書きしますか？", "en":"$v already exists.\nDo you want to overwrite it?"}
-
+	"pop_fontimport_exists"				: {"ja":"同名のフォントファイルが既に存在します。", "en":"A font file with the same name already exists."}
+	"confirm_fontimport"				: {"ja":"フォントをインポートしますか？", "en":"Do you want to import a font?"}
+	
 	/////////////////////////////////////////////////////////////////////////////////////////////
 	//	マップサイドビュー
 	

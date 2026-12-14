@@ -6,6 +6,7 @@ runsk( "ResEditorEquipVox.sk");
 runsk( "ResEditorEnemyPic.sk");
 runsk( "ResEditorEfx.sk");
 runsk( "ResEditorIcon.sk");
+runsk( "ResEditorFont.sk");
 runsk( "ResEditorSnd.sk");
 runsk( "ResEditorBGM.sk");
 runsk( "ResEditorMapVox.sk");

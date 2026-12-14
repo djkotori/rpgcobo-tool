@@ -68,6 +68,7 @@ class ResEditor extends EditorViewBase
 		case "map_vox": ed = ::loadSKView( srcdir.."/ui/mapvoxeditor.ui", ::ResEditorMapVox); break;
 		case "map_asset": ed = ::loadSKView( srcdir.."/ui/asseteditor.ui", ::ResEditorMapAsset); break;
 		case "icon": ed = ::loadSKView( srcdir.."/ui/iconeditor.ui", ::ResEditorIcon); break;
+		case "font": ed = ::loadSKView( srcdir.."/ui/fonteditor.ui", ::ResEditorFont); break;
 		case "snd": ed = ::loadSKView( srcdir.."/ui/sndeditor.ui", ::ResEditorSnd); break;
 		case "bgm": ed = ::loadSKView( srcdir.."/ui/bgmeditor.ui", ::ResEditorBGM); break;
 		case "voice": ed = ::loadSKView( srcdir.."/ui/voiceeditor.ui", ::ResEditorVoice); break;

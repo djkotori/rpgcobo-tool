@@ -358,6 +358,10 @@ class MapTools.tool_asset extends MapTool
 		}
 	}
 
+	function _selectbox( m, br){	//	paste3DStartから呼ばれるけど何もしない
+		//	noop
+	}
+
 	//	
 	function dndevent( e){
 		local rot = getCameraRot() + drot;

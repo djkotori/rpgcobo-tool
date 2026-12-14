@@ -774,7 +774,7 @@ class SKPopLabelView extends SKView
 	animadv = [0.0,0.0];				//	advance 3321
 
 	constructor( s="", a=null){
-		fontattr = a || #FontAttribute( Fonts.get( "ui"), 20, 0xffffffff, SK_FONT_BOLD);
+		fontattr = a || #FontAttribute( Fonts.get( "ui"), 20, 0xffffffff, SK_FONT_BOLD){ fontname="ui"; };
 		textbox = TextBox( fontattr);
 		if( s != "") setText( s);
 		pickable = false;

@@ -479,8 +479,11 @@ RPGSystem.eventrole .. {
 		nameprop,
 		mdlprop,
 		moveactionprop, ...RPGSystem.moveaction[cmd["moveaction"]]["props"],
+		{ pid="msgtype", lbl="$T.lbl_ui", type=LIST, list=[
+			{ lbl="$T.ui_message_talk", val=0 }
+			{ lbl="$T.ui_message_pop", val=1 }
+		] },
 		{ pid="msg", lbl="$T.lbl_text", type=MESSAGE, multiline=true, cnt="cnt6.ui" },
-		// popprop,
 		reqs0prop,		//	スポーン条件。
 	]
 	
@@ -489,14 +492,13 @@ RPGSystem.eventrole .. {
 		moveaction = "stop", movespd = 4,
 		spawndist = 1,
 		msg = "MESSAGE",
-		// pop = null,
 		reqs0 = null,
 	}
 	
 	defpage = [
 		{
 			trigger = 2
-			wvarmap = { W="msg", }	//	変数をdataにマップ
+			wvarmap = { W="msg", X="msgtype", }	//	変数をdataにマップ
 			cmdblock = [
 				{ cmd="cmd_macro", macroid="X012", retvar=null }
 			]

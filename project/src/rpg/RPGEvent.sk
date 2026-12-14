@@ -1015,11 +1015,16 @@ class RPGEventRunner
 	//
 	function _setstopfunc( name, func){
 		_removestopfunc( name);
-		if( !stopfuncmap) stopfuncmap = {name=func}; else stopfuncmap[name] <- func;
+		if( !stopfuncmap) stopfuncmap = {[name]=func}; else stopfuncmap[name] <- func;
 	}
 
 	function _removestopfunc( name){
 		delete stopfuncmap[name];
+	}
+
+	function _execstopfunc( name){
+		local fn = delete stopfuncmap[name];
+		if( fn) fn();
 	}
 	
 	function finishEventRunning(){
@@ -1397,6 +1402,7 @@ class RPGStageEventRunner extends RPGEventRunner
 	//	イベント実行可能か。メインイベントの同時起動、イベント前回起動からのクールタイム、イベント前回起動からの連続トリガーキャンセル
 	function eventTriggerable(){
 		if( !page["pararun"] && stage["mainevent"]) return false;		//	pararunは並行イベントフラグ
+		if( mode==2 && !length( listeners)) return false;		//	リスナーがいないときにイベント実行中の場合は実行不可
 		if( trgcooltime) return false;
 		if( trgdisable) return false;
 		return true;
@@ -1483,9 +1489,11 @@ class RPGStageEventRunner extends RPGEventRunner
 			}
 			if( cmd["retvar"]) this[cmd.retvar] = (st["mainevent"]==this);
 		}else{
-			//	メインイベント状態を外す
+			//	メインイベント状態を外す。プレイヤーキャラにmanuactionが付いてたら解除する必要があるかも
 			if( st["mainevent"] == this){
 				st["mainevent"] = null;
+				local rp3d = ::rpgstage.player3d;
+				_execstopfunc( "manuaction"..rp3d);
 			}
 		}
 	}

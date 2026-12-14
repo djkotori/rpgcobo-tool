@@ -1069,7 +1069,6 @@ class RPG3DObject extends SK3DObject
 
 	function popupView( v){
 		local parent = scn.ref;	//	SK3DView
-		local vname = "v_"..this;
 		local self = this, sh = 0.0, offs = [-v.bnd.w/2, -v.bnd.h, 0];
 		local fn(){
 			local r = self.projectBounds();
@@ -1079,7 +1078,7 @@ class RPG3DObject extends SK3DObject
 			return true;
 		};
 		v.addUpdateFunc( fn);	//	毎フレーム位置更新
-		v.name = vname;
+		if( !v.name) v.name = "v_"..this;
 		parent.addChild( v);
 		v.action( "show");
 	}

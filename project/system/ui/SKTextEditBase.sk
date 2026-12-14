@@ -52,7 +52,7 @@ class SKTextEditBase extends SKView
 	static clipString = [null];	// local ClipBoard
 	
 	constructor( s="", a=null){
-		fontattr = a || #FontAttribute( Fonts.get( "ui"), 12, 0xffffffff, SK_FONT_BOLD);
+		fontattr = a || #FontAttribute( Fonts.get( "ui"), 12, 0xffffffff, SK_FONT_BOLD){ fontname="ui"; };
 		textbox = TextBox( fontattr, s);
 		sprite = Sprite(null);
 		setText( s);

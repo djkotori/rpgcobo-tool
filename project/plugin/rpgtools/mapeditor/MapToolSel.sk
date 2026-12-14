@@ -523,13 +523,13 @@ class MapTools.tool_sel extends MapTool
 			{ id="cut", lbl="$T.menu_edit_cut", icon="\ue14d", modkey="^X", disable=!selbox },
 			{ id="paste", lbl="$T.menu_edit_paste", icon="\ue14f", modkey="^V", disable=!cbdata},
 			"-",
-			{ id="delete", lbl="$T.lbl_delete", icon="\ue872"},
+			{ id="delete", lbl="$T.lbl_delete", icon="\ue872", disable=!selbox},
 			"-",
 			...getDefaultContextMenu( e),
 		];
 		if( selmode){
 			ctxmenu .. "-" ..
-			{ id="asset", lbl="$T.lbl_tomapasset", icon="\ue02e"}
+			{ id="asset", lbl="$T.lbl_tomapasset", icon="\ue02e", disable=!selbox }
 		}
 		local m = MenuPopup.run( ctxmenu);
 		switch( m["id"]){
@@ -650,6 +650,13 @@ class MapTools.tool_sel extends MapTool
 			}
 		}
 	}
+
+	function _selectbox( m, br){
+		setSelMode( m);
+		removeGuide( "pen");
+		sksel = m==0 ? place2DRegion( br, PEN_SELECT) : place3DGizmo( br, 0, 1|2|4, PEN_SELECT);;
+		selbox = br;
+	}
 	
 	//	
 	function paste2DStart( hb0, srcbw, dop=null){
@@ -666,6 +673,7 @@ class MapTools.tool_sel extends MapTool
 			self.place2DRegionUp( br, PEN_GIZMO, sy+~dyptr);
 		}
 		setmat( pos.x, pos.z, pos.rot, mir[0], mir[1]);
+		local br0 = clone br;
 		//	paste op
 		local slicebw(){
 			local bw = BlockWorld( srcbw.w, 1, srcbw.d);
@@ -703,9 +711,16 @@ class MapTools.tool_sel extends MapTool
 		}
 		pasteop();
 		//
-		local close(){
+		local close( apply){
+			if( apply){
+				local redo = [@(){ self._selectbox( 0, br);  }];
+				local undo = [@(){ self._selectbox( 0, br0); }];
+				self.editor.mergeOp( redo, undo);
+			}else{
+				self.editor.op.undo();
+				self.removeGuide( "box");
+			}
 			self.editor.setPlacingVisible( false);
-			self.removeGuide( "box");
 		}
 		//	配置調整ドラッグ
 		local hb1 = HitBlock(), p1 = IPos(), fnref = (null,);
@@ -733,8 +748,7 @@ class MapTools.tool_sel extends MapTool
 			case MOUSE_CANCELLED:
 				return fnref[0];
 			case ACTION_CANCELED:
-				self.editor.op.undo();
-				return close();
+				return close( false);
 			}
 			return dragxz;
 		}
@@ -756,8 +770,7 @@ class MapTools.tool_sel extends MapTool
 			case MOUSE_CANCELLED:
 				return fnref[0];
 			case ACTION_CANCELED:
-				self.editor.op.undo();
-				return close();
+				return close( false);
 			}
 			return dragy;
 		}
@@ -779,7 +792,7 @@ class MapTools.tool_sel extends MapTool
 			}
 			case MOUSE_PRESSED:
 			{
-				if( e.count >= 2) return close();
+				if( e.count >= 2) return close( true);
 				local b = self.rayTestUp( e);
 				local hb = self.rayTest( e, BLK_SOLID|BLK_LIQUID);
 				if( !hb) break;
@@ -797,17 +810,17 @@ class MapTools.tool_sel extends MapTool
 			case KEY_PRESSED:
 				switch( e.keycode){
 				case VK_ESCAPE:
-					self.editor.op.undo();
+					return close( false);
 				case VK_ENTER:
-					return close();
+					return close( true);
 				}
 				break;
 			case ACTION_PERFORMED:
 				switch( e.src["name"]){
 				case "btn_cancel":
-					self.editor.op.undo();
+					return close( false);
 				case "btn_ok":
-					return close();
+					return close( true);
 				case "rot_cw":
 				case "rot_ccw":
 					self.editor.op.undo();
@@ -824,8 +837,7 @@ class MapTools.tool_sel extends MapTool
 				}
 				break;
 			case ACTION_CANCELED:
-				self.editor.op.undo();
-				return close();
+				return close( false);
 			}
 			return fn;
 		};
@@ -981,6 +993,7 @@ class MapTools.tool_sel extends MapTool
 			self.place3DGizmo( br, r, -1, PEN_FILL);
 		}
 		setmat( pos.x, pos.y, pos.z, pos.rot, mir[0], mir[1]);
+		local br0 = clone br;
 		//	paste op
 		local pasteop(){
 			local dst = self.editor.bw, src = srcbw;
@@ -1000,9 +1013,17 @@ class MapTools.tool_sel extends MapTool
 		}
 		pasteop();
 		//
-		local close(){
+		local close( apply){
+			if( apply){
+				self.removeGuide( "box");
+				local redo = [@(){ self._selectbox( 1, br);  }];
+				local undo = [@(){ self._selectbox( 1, br0); }];
+				self.editor.mergeOp( redo, undo);
+			}else{
+				self.editor.op.undo();
+				self.removeGuide( "box");
+			}
 			self.editor.setPlacingVisible( false);
-			self.removeGuide( "box");
 		}
 		local gizmofunc( gz, op, arg=null){
 			switch( op){
@@ -1035,20 +1056,20 @@ class MapTools.tool_sel extends MapTool
 			case KEY_PRESSED:
 				switch( e.keycode){
 				case VK_ESCAPE:
-					self.editor.op.undo();
+					return close( false);
 				case VK_ENTER:
-					return close();
+					return close( true);
 				}
 				break;
 			case MOUSE_PRESSED:
-				if( e.count >= 2) return close();
+				if( e.count >= 2) return close( true);
 				break;
 			case ACTION_PERFORMED:
 				switch( e.src["name"]){
 				case "btn_cancel":
-					self.editor.op.undo();
+					return close( false);
 				case "btn_ok":
-					return close();
+					return close( true);
 				case "rot_cw":
 				case "rot_ccw":
 					self.editor.op.undo();
@@ -1066,7 +1087,7 @@ class MapTools.tool_sel extends MapTool
 				break;
 			case ACTION_CANCELED:
 				self.editor.op.undo();
-				return close();
+				return close( false);
 			}
 			return fn;
 		};

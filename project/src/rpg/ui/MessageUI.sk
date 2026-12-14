@@ -15,8 +15,9 @@ import RPGPropertyType;
 
 //
 local showTalkUI( uidef, prms){
+	local vn = prms["uiname"] || "message_talk";
 	//	hide, darken, lightenが有効
-	local view = rootview.findChild( "message_talk");
+	local view = rootview.findChild( vn);
 	if( prms["op"]){
 		if( prms["op"] == "hide"){
 			view?.actionAndDie( prms["op"])?.waitAction();	//	hideの時は消さないと、、
@@ -48,7 +49,7 @@ local showTalkUI( uidef, prms){
 
 			...prms,
 
-			name = prms["uiname"] || "message_talk",
+			name = vn,
 		};
 		view = RPGMain.showView( vprms);
 	// }
@@ -262,10 +263,9 @@ RPGSystem.ui ..
 	icon = "\ue625"
 	
 	props = [
-		{ pid="op", lbl="$T.lbl_operation", type=LIST, list=oplist, refresh=true }
 		{ pid="who", lbl="$T.lbl_who", type=LIST, list=who2list, variable=1, refresh=true, varbits=1|2|4|8 }
 		{ pid="text", lbl="$T.lbl_text", type=MESSAGE, variable=1, hide=@( pl) !!pl.getParam( "op"), cnt="cnt6v.ui" },
-		{ pid="uiclose", lbl="$T.uiclose", type=LIST, list=RPGProperties.uicloselist, hide=@( pl) !!pl.getParam( "op") },
+		{ pid="wait", lbl="$T.lbl_waitaction", type=BOOL, variable=1 },
 		previewprop,
 	],
 	
@@ -273,15 +273,18 @@ RPGSystem.ui ..
 		op = null,
 		uipath = "message_pop.ui",
 		text = "*message_pop*",
-		pos = {},	//	中心
 		who = 2,
 		uiclose = 1,
+		wait = false,
 	},
 
 	//	3D上に表示するために手動でview生成。。。
 	uifunc = @( t){
 		if( !t["rp3d"]) return;	//	RPGEvent.showUI参照。。。
+		t = {...t, autobreak=1,};
+		local vn = t["uiname"] || "message_pop";
 		local v = ::loadSKView( ::RPGMain.getUIResource( t["uipath"]));
+		v.name = vn;
 		local msgtxt = (::[t["msgcls"]]||MessageText) ( t.text, t);	//	MessageText, StoryText, ...
 		local text = v.findChild( "text");
 		text.setText( msgtxt);
@@ -290,12 +293,22 @@ RPGSystem.ui ..
 			d.y = Math.min( d.y, 72);
 			v.stretchSize( v.bnd.w+Math.min( 0.0, d.x), v.bnd.h+d.y);
 		}
-		t.rp3d.popupView( v);
-		msgtxt.run( text);	//	表示済むまでブロック！
-		return v;	//	viewを返すとクローズタイミングを指定できる
+		if( !t["wait"]){
+			::rpgstage.subthread( @(){
+				while( rootview.findChild( vn)){	//	前のが消えるまで待つ。。？100ms待って消すのもありか
+					suspend();
+				}
+				t.rp3d.popupView( v);
+				msgtxt.run( text);
+				v.actionAndDie( "hide");
+			});
+		}else{
+			t.rp3d.popupView( v);
+			msgtxt.run( text);
+			v.actionAndDie( "hide");
+		}
 	},
 };
-
 
 
 /////////////////////////////////////////////////////////////////////////////////////////////
@@ -346,11 +359,29 @@ class MessageText extends RichText
 		super( s);
 		prms = p;
 		rp3d = p["rp3d"];
+		autobreak = p["autobreak"];
 	}
 
 	function applyToLabel( lbl){
 		super.applyToLabel( lbl);
 		lbl.textbox.drawlen = 0;
+	}
+	
+	//	文字ごとのウェイト。クリックされたらスキップ開始。
+	function waitchr( slp){
+		return ::RPGMain.waitClick( slp);
+	}
+	
+	//textの周囲にあるクリック待ち表示を表示させる。
+	function waitclk(){
+		if( autobreak){
+			sleep( 600);	//	長さで調整したい
+		}else{
+			local clk = ::rootview.findChild( "waitclk");	//	これで良いんかなーーーー
+			clk?.action( "show");
+			::RPGMain.waitClick( 0x7fffffff);
+			clk?.action( "hide");
+		}
 	}
 
 	//	※先にapplyToLabelしていないといけない！
@@ -368,13 +399,6 @@ class MessageText extends RichText
 			tb.drawstart = pos;
 			lbl.repaint();
 			sleep( 100);
-		}
-		//textの周囲にあるクリック待ち表示を表示させる
-		local waitclk(){
-			local clk = ::rootview.findChild( "waitclk");	//	これで良いんかなーーーー
-			clk?.action( "show");
-			::RPGMain.waitClick( 0x7fffffff);
-			clk?.action( "hide");
 		}
 		//	文字送りループスタート。
 		local ci = 0, skipping = false, charsleep = sleepbase;
@@ -406,7 +430,7 @@ class MessageText extends RichText
 				lbl.repaint();
 				//	3.文字単位のスリープ。この間にクリック操作があった場合、次のwaitclkまで文字送りはスキップされる。
 				local slp = (charsleep*(cs&0xfff))/100;
-				if( ::RPGMain.waitClick( slp)) skipping = true; //	skip開始、、、
+				if( waitchr( slp)) skipping = true; //	skip開始、、、
 			}
 		}
 		tb.drawlen = tblen;

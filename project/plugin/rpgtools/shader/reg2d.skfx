@@ -71,7 +71,7 @@ fs reg2d
 		if( r.x > -0.005 || r.y > -0.005){
 			pix.w *= 0.2;
 		}else{
-			pix.w *= (1.0-grid( wp.xz))*0.8;
+			pix.w *= (grid( wp.xz))*0.8+0.2;
 		}
 		FRAGOUT
 	}

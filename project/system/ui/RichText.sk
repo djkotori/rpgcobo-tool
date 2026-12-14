@@ -150,7 +150,7 @@ class RichText
 				if( (tag[0] in conf.stylemap) && !tag[1]){
 					local st = conf.stylemap[tag[0]];
 					attr = clone attr;
-					attr.font = ::Fonts.get( st["font"]) || attr0.font;
+					attr.font = st["font"] ? ::Fonts.get( st["font"]) : attr0.font;
 					attr.color = st["color"] || attr0.color;
 					attr.strokecolor = "stroke" in st ? st.stroke : attr0.strokecolor;
 					attr.flags = "flags" in st ? st.flags : attr0.flags;

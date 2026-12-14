@@ -1394,13 +1394,11 @@ class PropertyBehaviors.TextStyle extends PropertyBehavior
 
 	function init(){
 		//	font list..........
-		local fs = ::Fonts.getFonts();
-		fs.sort( @( v) v.name);
-		fontmap = {};
+		fontmap = ::Fonts.getFonts();
 		local fa = [];
-		foreach( f in fs){
-			local rt = RichText( "[f%S]%S" % (f.name, f.lbl));
-			fa .. (fontmap[f.name]<-{ lbl=rt, val=f.name });
+		foreach( i, f in fontmap){
+			local rt = RichText( "[f%S]%S" % (i, f.lbl));
+			fa .. {...f, lbl=rt, val=i};
 		}
 		//
 		fonts = MenuBehavior( view.findChild( "fontmenu"), fa);
@@ -1443,7 +1441,7 @@ class PropertyBehaviors.TextStyle extends PropertyBehavior
 	}
 
 	function setParam( v){
-		fonts.selectItem( fontmap[v.fontname]);
+		fonts.selectItem( @( x) x.val==v["fontname"]);
 		fontsize.setValue( v.fontsize);
 		local f = v.fontflags;
 		boldchk.setSelected( !!(f & SK_FONT_BOLD));

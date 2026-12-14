@@ -1,0 +1,383 @@
+//***LicenseHere
+
+import VirtualKeyCode;
+import ModifiersMask;
+import PropertyType;
+import RPGPropertyType;
+import SoundID;
+
+local srcdir = dirname( callee().getSourceName());
+
+////////////////////////////////////////////////////////////////////////////////
+//	
+//	ResEditorBGM : BGM
+//	
+
+local listfontfiles(){
+	local fontdirs = ["/system/asset","/resource/font"];
+	local glob = "*.{ttc,ttf,otf,otc}";
+	local a = [];
+	foreach( dirpath in fontdirs){
+		foreach( r in ::getResource( dirpath).getList()){
+			if( globMatch( glob, r.name)) a .. { lbl=r.name, val=r.path, icon="\ue167"};
+		}
+	}
+	return a;
+}
+
+class ResEditorFont extends EditorViewBase
+{
+	//	システムのフォント定義情報。/resource/font/fonts.jsonにも定義は追加可能。
+	static sysfontdef = {
+		fontlist = [
+			{ name = "ui", lbl = "System-UI", hide = true, defval = {path="/resource/font/SourceHanSans-Normal.ttc"}, lock=true},
+			{ name = "rpg", lbl = "RPG-UI", desc = "$T.fontdesc_rpg_ui", defval = {path="/resource/font/SourceHanSans-Normal.ttc"}, lock=true},
+			{ name = "serif", lbl = "RPG-Serif", desc = "$T.fontdesc_rpg_serif", defval = {path="/resource/font/SourceHanSans-Normal.ttc"}, lock=true},
+			{ name = "script", lbl = "Mono-Script", desc = "$T.fontdesc_mono_script", defval = {path="/system/asset/CommitMono-400-Regular.otf", scale=1.04}, lock=true, ascii=true},
+			{ name = "mono", lbl = "Mono-Round", desc = "$T.fontdesc_mono_round", defval = {path="/system/asset/MartianMono-Light.ttf"}, lock=true, ascii=true},
+			// { name = "icon", lbl = "\ue23f\uea15\ue836\uf003", defval = "/system/asset/MaterialIcons-Regular.ttf", },
+		],
+		facemap = {
+			"/resource/font/SourceHanSans-Normal.ttc" = {"ja":0,"ko":1,"zh-CN":2,"zh-TW":3 },
+		},
+	};
+
+	res = null;				//	Resource : 
+	data = null;			//	/project/resource/fonts.jsonの内容。
+	resdirpath = null;		//	project/resource/font
+	sellang = null;			//	
+	langfontmap = null;		//	言語ごとのフォントマップ
+	
+	//	view
+	langtabs = null;		//	TabsBehavior : 
+	fontlistview = null;	//	GPUIListView : 
+	
+	fontdef = null;			//	フォント定義
+	allfonts = null;		//	全フォント情報のリスト
+	
+	function init( path){
+		op = OperationStack();
+		//	
+		res = ::getResource( "/resource/font/fonts.json")
+		data = ::loadconf( res);
+		local lc = ::conf.setting.projlang;
+		if( !data["fontlist"]){	//	初期データ
+			local defdata = sysfontdef.fontlist.map( @( v){
+				local defval = v.defval;
+				local t = {
+					name : v["name"],
+					lbl : v["lbl"],
+					[lc] : { path = defval["path"], scale = defval["scale"]??1.0 },
+				};
+				if( sysfontdef.facemap[ defval.path]){
+					t["facemap"] <- clone sysfontdef.facemap[ defval.path];
+				}
+				return t;
+			});
+			data = { fontlist=defdata, fontdef={ fontlist=[], facemap={}, } };
+		}
+		// printf( "FONT DATA?!!!!!!!!!!!!!!!!!!! %S\n", encodeJSON( data, 5));
+		allfonts = listfontfiles();
+		fontlistview = findChild( "fontlist");
+		fontlistview.addEventListener( ITEM_EVENT, fontevent);
+		fontlistview.addEventListener( ACTION_EVENT, fontevent);
+		//	fontdefをシステム＋ユーザー定義。※ユーザー定義は後回し
+		fontdef = deepclone( sysfontdef);
+		fontdef.fontlist ... data["fontdef"]["fontlist"];
+		fontdef.facemap ... data["fontdef"]["facemap"];
+		//	
+		langtabs = TabsBehavior( findChild( "langtabs"), []);
+		updateTabs();
+		langtabs.listview.addEventListener( ACTION_EVENT, tabevent);
+		selectLanguage( langtabs.tabitems[0].val);
+		//
+		resdirpath = ::resroot.file.path .. "/resource/font";
+		//
+		addEventListener( ACTION_EVENT, actionevent);
+		addEventListener( DROPTARGET_EVENT, dndevent);
+		addEventListener( MOUSE_EVENT, mouseevent);
+	}
+
+	function updateTabs(){
+		local langs = [];
+		foreach( f in data.fontlist){
+			foreach( lc,_ in f){
+				local lang = ::sakana.languagelist.find( @( x) x.code==lc);
+				if( lang && !langs.contains( lang)) langs .. lang;
+			}
+		}
+		langs.sort( @( v) (::sakana.languagelist.indexOf( v) - (::conf.setting.projlang==v.code ? 1000 : 0)));
+		langs = langs.map( @( v) +{ lbl=v.icon, val=v.code });
+		langtabs.setTabs( langs);
+	}
+
+	function selectLanguage( lc){
+		sellang = lc;
+		langtabs.selectTab( langtabs.tabitems.find( @( v) v.val==lc).val);
+		refreshItems();
+	}
+	
+	//	作業中のデータでデバッグするための情報取得
+	// function getWorkingData(){
+	// 	local t = { conf={ _resource={ [res.name] = data}}};
+	// 	return t;
+	// }
+
+	function setFontView( v, def, lc){
+		v.ref = def;
+		v.setValue( "name", def["lbl"]);
+		v.setValue( "desc", rtf( def["desc"]));
+		local sel = v.findChild( "fontselect");
+		local pv = v.findChild( "preview");	//	SKLabelView
+		local scaleval = v.findChild( "scaleval");
+		//	
+		local f = data.fontlist.find( @( v) v["name"] == def["name"]) || def.defval;
+		local fpath = f[lc]["path"] || f["path"], scale = f[lc]["scale"]??1.0;
+		local fidx = fontdef.facemap[ fpath][lc] || 0;
+		local fk = fpath .. ":" .. scale .. ":" .. fidx;
+		if( pv.ref != fk){
+			local bb = ::getResourceContent( fpath); bb.pos = 0;
+			local font = Fonts.fontcache[fk] || Font( bb, scale, fidx);		//	fontcacheにある場合は無理に作らない。
+			pv.setFontAttribute( FontAttribute( font, 14, 0xffffffff, 0));
+			pv.ref = fk;
+		}
+		//	フォント選択ビューを取得
+		if( !sel.ref){
+			sel.ref = MenuBehavior( sel);
+		}
+		sel.ref.setMenu( allfonts);
+		sel.ref.selectItem( @( v) v.val==fpath);
+		//	プレビュー用のビューを取得
+		local txt = (!def["ascii"] && ::T._map.text_fontpreview[lc]) || ::T._map.text_fontpreview["en"];
+		local sb = StringBuffer();
+		foreach( s in [14, 18, 23]){
+			sb .. `[+0]$s  [+${s-14}]${txt}\n`;
+		}
+		pv.setValue( rtf( string( sb)));
+		//	スケールの設定ビューを取得
+		if( !scaleval.ref){
+			scaleval.ref = createNumInputBehavior( scaleval);
+			scaleval.ref.setRange( 50, 200, 1);
+		}
+		scaleval.ref.setValue( Math.iround( scale * 100));
+	}
+
+	//	
+	function updateFontList( lc){
+		local li = fontdef.fontlist.filter( @( v) !v["hide"]);
+		
+		fontlistview.setRowCount( length( li));
+		foreach( i, def in li){
+			local r = fontlistview.rows[i];
+			setFontView( r, def, lc);
+		}
+	}
+
+	function refreshItems(){
+		updateFontList( sellang);
+	}
+
+	function refresh(){
+		refreshItems();
+	}
+
+	function execMenu( m){
+		printf( "%S execMenu %S\n", getclassname( this), encodeJSON( m));
+		switch( m["uid"]){
+		case "menu_file_save":
+			printf( "FONT DATA======== %S\n", encodeJSON( data, 5));
+			op.markSaved();
+			::skstudio.updateChangeFile( this);
+			local bb = encodeJSON( data, 5, ByteBuffer()); bb.pos = 0;
+			res.file.save( bb);
+			res.flush();
+			// local _data = filterValidData( data);
+			// res.save( _data);	//	セーブ時にフィルター
+			return true;
+		case "menu_edit_undo":
+			op.undo();
+			refresh();
+			::skstudio.updateChangeFile( this);
+			return true;
+		case "menu_edit_redo":
+			op.redo();
+			refresh();
+			::skstudio.updateChangeFile( this);
+			return true;
+		case "menu_edit_copy":
+			return true;
+		case "menu_edit_paste":
+			return true;
+		}
+		return false;
+	}
+
+	function fontevent( e){
+		if( e.id != ACTION_PERFORMED) return;
+		local cmd = e.actioncmd;
+		switch( e.src["name"]){
+		case "fontselect":
+			printf( "fontselect changed: %S\n", encodeJSON( cmd));
+			local def = e.src.parent.ref;
+			local lc = sellang, d = data.fontlist.find( @( v) v["name"] == def["name"]);
+			local facemap = fontdef.facemap[cmd.val];
+			local oldval = d[lc]["path"], oldfacemap = d["facemap"];
+			local redo = [@(){ d[lc]["path"] = cmd.val; d.facemap <- facemap; }]
+			local undo = [@(){ d[lc]["path"] = oldval; d.facemap <- oldfacemap; }]
+			submitOp( redo, undo);
+			refresh();
+			break;
+		case "scaleval":
+			printf( "scaleval changed: %S\n", cmd);
+			local def = e.src.parent.ref;
+			local lc = sellang, d = data.fontlist.find( @( v) v["name"] == def["name"]);
+			local oldval = d[lc]["scale"];
+			local redo = [@(){ d[lc]["scale"] = cmd / 100.0; }]
+			local undo = [@(){ d[lc]["scale"] = oldval; }]
+			submitOp( redo, undo);
+			refresh();
+			
+			break;
+		}
+	}
+
+	function actionevent( e){
+		if( e.id != ACTION_PERFORMED) return;
+		local cmd = e.actioncmd;
+		switch( e.src["name"]){
+		case "langmenu":
+			showContextMenu( e);
+			break;
+		}
+	}
+
+	function mouseevent( e){
+		if( e.id == MOUSE_PRESSED && e.isMouseDown( BUTTON2_MASK)){
+			showContextMenu( e);
+			e.consume();
+		}
+	}
+
+	function showContextMenu( e){
+		local tabs = langtabs.tabitems;
+		local addlangmenu = ::sakana.languagelist.map( @( v){
+			local disable = !!tabs.find( @( t) t["val"]==v.code);
+			return { id="add", icon=v.icon, lbl=rtf( disable?"[#666]"..v.name : v.name), lang=v, disable=disable };
+		});
+		local menudata = [
+			{ lbl="$T.lbl_addlang", submenu = addlangmenu },
+			{ lbl="$T.lbl_dellang", id="del", disable=length( tabs)<=1, icon="\ue872" }
+			"-",
+			{ id="dir", lbl="$T.lbl_openresdir", icon="\ue89e"},
+			{ id="import", lbl="$T.lbl_fontimport", icon="\ue675"},
+		];
+		local self = this;
+		local ret = MenuPopup.run( menudata), d = data;
+		local _dellang( c){
+			foreach( f in d.fontlist) delete f[c];
+		}
+		switch( ret["id"]){
+		case "add":
+		{
+			local _addlang( c, oldc){
+				foreach( f in d.fontlist) f[c] <- deepclone( f[oldc]);
+			}
+			local c = ret.lang.code, oldc = sellang;
+			local newt = deepclone( d[sellang]);
+			local redo = [@(){ _addlang( c, oldc); self.updateTabs(); self.selectLanguage( c); }];
+			local undo = [@(){ _dellang( c); self.updateTabs(); self.selectLanguage( oldc); }];
+			submitOp( redo, undo, null);	//	trk無し
+			break;
+		}
+		case "del":
+			local oldd = deepclone( d.fontlist);
+			local _restorelang( c){
+				foreach( f in d.fontlist) f[c] <- oldd.find( @( v) v["name"] == f["name"])[c];
+			}
+			local c = sellang;
+			local redo = [@(){ _dellang( c); self.updateTabs(); self.selectLanguage( self.langtabs.tabitems[0].val); }];
+			local undo = [@(){ _restorelang( c); self.updateTabs(); self.selectLanguage( c); }];
+			submitOp( redo, undo, null);	//	trk無し
+			break;
+		case "dir":
+			skOpenURL( "dir://"..resdirpath);
+			break;
+		case "import":
+			local fontpath = skstudio.showFileOpen( { filter=["*.ttf","*.ttc","*.otf","*.otc"], abspath=true, pathgroup="ttf" });
+			if( fontpath){
+				local f = FileRef( fontpath);
+				showImportFontDialog( f);
+			}
+			break;
+		}
+	}
+
+	function showImportFontDialog( f){
+		local dst = FileRef( "project/resource/font/" .. f.name);
+		if( dst.exists() || FileRef( "project/system/asset/" .. f.name).exists()){
+			Popups.showError( "$T.pop_fontimport_exists");
+			return;
+		}
+		local font = Font( f.load(), 1.0, 0);
+		local prefunc = @( v){
+			local lbl = v.findChild( "lbl");
+			local fa = FontAttribute( font, lbl.fontattr.size, 0xffffffff, 0);
+			lbl.setFontAttribute( fa);
+			local txt = ::T._map.text_fontpreview["en"];
+			lbl.setText( rtf( `[f1]$T.confirm_fontimport\n- ${dst.name}\n\n[O][+6][#fc0]$txt`));
+		};
+		if( Dialogs.confirm( {msg="$T.confirm_fontimport", prefunc=prefunc})){
+			f.copyTo( dst);
+			::skstudio.fileview.refreshDir( "/resource/font");
+			local r = ::getResource( "/resource/font/" .. dst.name);
+			allfonts .. { lbl=r.name, val=r.path, icon="\ue167"};
+			Popups.showInfo( "$T.lbl_import_done\n- "..dst.name);
+		}
+	}
+
+	function tabevent( e){
+		if( e.isMouseDown( BUTTON2_MASK)){
+			if( e.actioncmd) selectLanguage( e.actioncmd);
+			showContextMenu( e);
+		}else
+		if( e.isMouseDown( BUTTON1_MASK)){
+			if( e.actioncmd) selectLanguage( e.actioncmd);
+		}
+	}
+
+	//////////////////////////////////////////////////////////////////////////////////////////
+	//	dnd
+
+	function acceptDrag( e){
+		return false;
+	}
+	
+	function isDropable( f){
+		local n = f.name; n = n.substring( n.lastIndexOf( "."+1)).toLowerCase();
+		return (#["ttf","ttc","otf","otc",]).contains( n);
+	}
+
+	function acceptDrop( ds, x, y){
+		if( ds instanceof FileDragSource){
+			local a = ds.filelist;
+			foreach( f in a){
+				if( isDropable( f)) return true;
+			}
+		}
+		return false;
+	}
+
+	function dndevent( e){
+		switch( e.id){
+		case TARGET_DRAG_ENTER:
+		case TARGET_DRAG_OVER:
+			break;
+		case TARGET_DRAG_EXIT:
+			break;
+		case TARGET_DROP:
+			local f = e.dragsrc.filelist[0];
+			showImportFontDialog( f);
+			break;
+		}
+	}
+}
