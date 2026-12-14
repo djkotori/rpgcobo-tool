@@ -1516,8 +1516,65 @@ class MapGenerator
 			}
 		}
 		if( score < 4.5) return best;
-		//	基本的に手前中央をドアとする
-		return { x=Math.clamp( int(bw.w*0.5)-1, 0, bw.w-2), z=0, side=0 };
+		local opening = findAssetOpening( bw);
+		if( opening) return opening;
+		//	扉も穴もなければ、手前中央をドアとする
+		return { x=Math.clamp( int(bw.w*0.5)-1, 0, bw.w-2), z=0, side=2 };	//	side は z=0 の面（法線 -z）にそろえる
+	}
+
+	//	扉ブロックがないアセットは、外壁に開いた穴を入口にする。穴とみなすのは、幅2以上・高さ3以上で
+	//	地面（下から2段以内）に届き、左右の壁より2マス以上奥まっていて、上がふさがっているもの。
+	//	手前、-x、+x、奥の順に調べ、穴がある最初の面で一番大きい穴を使う。なければ null。
+	function findAssetOpening( bw){
+		foreach( side in [2,3,1,0]){
+			local len = (side&1) ? bw.d : bw.w, deep = (side&1) ? bw.w : bw.d;
+			local rows = [];	//	rows[y][u] は面から最初の固体ブロックまでのマス数。貫通していれば deep
+			for( local y = 0;y < bw.h;y++){
+				local row = [];
+				for( local u = 0;u < len;u++){
+					local n = 0;
+					for( ;n < deep;n++){
+						local x = side==1 ? bw.w-1-n : (side==3 ? n : u), z = side==0 ? bw.d-1-n : (side==2 ? n : u);
+						local b = bw.blockat( x, y, z);
+						if( b && (::Block.getFlags( b) & BLK_SOLID)) break;
+					}
+					row .. n;
+				}
+				rows .. row;
+			}
+			local best = null, bestvolume = 0;
+			for( local a = 1;a < len-2;a++) for( local b = a+1;b < len-1;b++){
+				for( local y0 = 0;y0 < 2 && y0 < bw.h;y0++){
+					local jamb = Math.max( rows[y0][a-1], rows[y0][b+1]);
+					local height = 0, volume = 0;
+					for( local y = y0;y < bw.h;y++){
+						local wall = Math.max( rows[y][a-1], rows[y][b+1]);
+						if( wall >= deep) break;
+						local open = true;
+						for( local u = a;u <= b && open;u++){
+							if( rows[y][u] < wall+2) open = false;
+							else volume += rows[y][u]-wall;
+						}
+						if( !open) break;
+						height++;
+					}
+					if( height < 3 || volume <= bestvolume) continue;
+					local covered = false;
+					for( local y = y0+height;y < bw.h && !covered;y++){
+						covered = true;
+						for( local u = a;u <= b && covered;u++) if( rows[y][u] > jamb+1) covered = false;
+					}
+					if( !covered) continue;
+					bestvolume = volume;
+					best = { a=a, b=b, jamb=jamb };
+				}
+			}
+			if( !best) continue;
+			local u = Math.clamp( int((best.a+best.b+1)*0.5)-1, 0, len-2);
+			local n = Math.clamp( (side==0 || side==1) ? deep-2-best.jamb : best.jamb, 0, deep-2);
+			return (side&1) ? { x=n, z=u, side=side } : { x=u, z=n, side=side };
+		}
+		return null;
 	}
 
 	function constructionAssetInfo( bits){
