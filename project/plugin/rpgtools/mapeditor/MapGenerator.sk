@@ -1593,6 +1593,8 @@ class MapGenerator
 	function constructionAssetParameters( bldlist){
 		local count = 0, buildingCount = 0, parameters = {};
 		local assets = ::conf._resource.map_asset;
+		//	城は建物の一覧を使わない。渡される一覧は null か、前に選んだ村・街のもの
+		if( !gendef["usebuildings"]) bldlist = [];
 		foreach( aid in Table.keys( assets).sort()){
 			if( !aid.startsWith( "MA")) continue;
 			local asset = assets[aid];
@@ -1635,8 +1637,8 @@ class MapGenerator
 				if( category==0) buildingCount++;
 			}
 		}
-		if( !count) throw Exception( "No construction assets found in map_asset.json");
-		if( !buildingCount)
+		if( gendef["usebuildings"] && !count) throw Exception( "No construction assets found in map_asset.json");
+		if( gendef["usebuildings"] && !buildingCount)
 			throw Exception( "No settlement building assets have an identifiable exterior door. Check the skipped asset IDs in the log.");
 		parameters.assetCount <- count;
 		parameters.assetFoundation <- 1;
