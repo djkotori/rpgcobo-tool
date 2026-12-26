@@ -81,7 +81,9 @@
 	"btn_sell":{ "ja":"売る","en":"Sell"},
 	"btn_page":{ "ja":"ページ切り替え", "en":"Change Page"},
 	"btn_pause":{ "ja":"ポーズ", "en":"Pause"},
-
+	"btn_ride":{ "ja":"乗る", "en":"Ride"},
+	"btn_getoff":{ "ja":"降りる", "en":"Get Off"},
+	
 	"autobattle":{ "ja":"オートバトル", "en":"Auto Battle"},
 
 	"cursor":{ "ja":"カーソル", "en":"Cursor"},

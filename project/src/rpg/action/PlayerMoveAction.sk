@@ -4,6 +4,7 @@ import VirtualKeyCode;
 import ModifiersMask;
 import CollisionGroupID;
 import AnimationPart;
+import BlockFlagID;
 
 local v_0 = Vector3D(), v_1 = Vector3D(), v_2 = Vector3D(), v_3 = Vector3D(), m_1 = Matrix(), r_1 = Rect3D();
 
@@ -24,11 +25,17 @@ local v_0 = Vector3D(), v_1 = Vector3D(), v_2 = Vector3D(), v_3 = Vector3D(), m_
 
 class PlayerMoveAction
 {
+	static modemap = {};	//	アクションモードごとの設定マップ。例えば "human" => {...}, "ship" => {...} など。
+
+	stage = null;			//	RPGStage : ::rpgstageを使うと切り替え時に正しくない参照を使ってしまう
 	rp3d = null;			//	rpgstage.player3d
 	ctr = null;				//	PlayerMoveController : 
 	
 	active = 0;				//	ステージのコントロール可能フラグでチェック。
 	cdir = 0;				//	0:入力無し 1~16:16方向
+	
+	mode = null;			//	"human","ship","airship" など。今後ARPG用に"swoad","bow","magic" なども追加予定。
+	modedef = null;			//	現在のモードに対応する設定。modemapから取得される。
 
 	vec = null;				//	移動ベクトル。
 	landed = true;			//	着地フラグ。着地してないとジャンプや調べるが出来ない。
@@ -41,7 +48,12 @@ class PlayerMoveAction
 
 	ani = null;
 
-	constructor(){
+	static function addActionMode( t){
+		modemap[t.key] <- t;
+	}
+
+	constructor( st){
+		stage = st;
 		vec = Vector3D();
 		lastpos = Vector3D();
 		ani = {id="stand",spd=1.0,part=ST_EN};
@@ -50,6 +62,17 @@ class PlayerMoveAction
 	function setPlayer3D( p, c=null){
 		rp3d = p;
 		ctr = c || ctr || PlayerMoveController();
+	}
+
+	function changeMode( m){
+		if( m != mode){
+			mode = m;
+			local _endMode = modedef && modedef["endMode"];
+			if( _endMode) _endMode();
+			modedef = modemap[mode] || null;
+			local _startMode = modedef && modedef["startMode"];
+			if( _startMode) _startMode();
+		}
 	}
 	
 	static function climbvec( cdir){
@@ -64,68 +87,50 @@ class PlayerMoveAction
 	}
 
 	function updateAction( dt){
-		if( !rpgstage) return;
 		lastpos << rp3d.pos;
-		//	アクションが指定されていれば優先的に使用してその間コントロール移動は行わない。
-		if( mvfunc && (mvfunc = mvfunc( dt))) return;
-		//	
-		//	それぞれのキー入力に対する処理。コントロールロック中やメインイベント中は通さないように
+		local _updateAction = modedef.updateAction;
+		_updateAction( dt);
+	}
+
+	function updateControl( dt, proc){
 		if( !(ctrlock=Math.max( ctrlock-dt, 0))){
-			ctr.setActive( !rpgstage.mainevent && !rpgstage.ctrlock && rpgstage.stat.statmap.ctrmode!=0);	//	
+			ctr.setActive( !stage.mainevent && !stage.ctrlock && stage.stat.statmap.ctrmode!=0);	//	
 			ctr.updateControl( dt);
 			local st;
 			while( st = ctr.nextChange()){
-				processControl( st, dt);
-				if( rpgstage.mainevent) break;
+				local b = proc( st, dt);
+				if( b || stage.mainevent || mvfunc) break;
 			}
 		}
-		//	実際の移動処理
-		updateActionBody( dt);
+	}
+
+	function isSearchable(){
+		return !crimbing && !mvfunc;
 	}
 
 	function isJumpable(){
-		local statmap = ::rpgstage.stat.statmap;
+		local statmap = stage.stat.statmap;
 		return statmap["jumph"]>0.0 && statmap["ctrmode"]==1;	//	ctrmode 0, 2はジャンプ不可
 	}
 
-	function processControl( st, dt){
-		local cid = st.cid, v = st.val;
-		switch( cid){
-		case CTRL_MOVE:
-			cdir = v;
-			break;
-		case CTRL_JUMP:
-			if( v && landed && !crimbing && isJumpable()){
-				local vy = getJumpHeight();
-				if( vy){	// vy==0の時はジャンプ禁止
-					landed = false;
-					vec.y = vy;
-				}
+	//	メニューを開く
+	function openMenu( btn){
+		if( btn == CTRL_MENU){
+			if( !stage.stat.statmap["menuopenable"]){	//	メニュー開閉不能
+				::playSound( "SE002");
+				return false;
 			}
-			break;
-		case CTRL_SEARCH:
-			// if( v) printf( "CTRL_SEARCH %S   %S\n", landed, rpgstage.searchdst);
-			if( v && landed && rpgstage.searchdst){
-				rpgstage.searchpush = 80;	//	80ms調べる操作を有効化
-			}
-			break;
-		case CTRL_MENU:
-			if( v && landed){
-				if( !::rpgstage.stat.statmap["menuopenable"]){	//	メニュー開閉不能
-					::playSound( "SE002"); break;
-				}
-				rpgstage.mainevent = #{evid="menu"};	
-				rpgstage.setTimeScale( 0.0);
-				ctr.setActive( false);
-				newthread().start( @(){	//	このスレッドはブロック不能なので新しいスレッドでメニューを開く。
-					::playSound( "SE005");
-					RPGMain.showUI( { key="menu_main", bluron=true});		//	このメソッドはメニューを閉じるまでブロックする。
-					rpgstage.mainevent = null;
-					rpgstage.setTimeScale( 1.0);
-					rpgstage.changePlayer3D( null);
-				}, this);
-			}
-			break;
+			stage.mainevent = #{evid="menu"};	
+			stage.setTimeScale( 0.0);
+			ctr.setActive( false);
+			newthread().start( @(){	//	このスレッドはブロック不能なので新しいスレッドでメニューを開く。
+				::playSound( "SE005");
+				RPGMain.showUI( { key="menu_main", bluron=true});		//	このメソッドはメニューを閉じるまでブロックする。
+				stage.mainevent = null;
+				stage.setTimeScale( 1.0);
+				stage.updatePlayer3D();
+			}, this);
+			return true;
 		}
 	}
 
@@ -133,75 +138,10 @@ class PlayerMoveAction
 		ctr.setActive( false);
 	}
 
-	///////////////////////////////////////////////////////////////////////////////////
-	//	移動処理
-	function updateActionBody( dt){
-		local spd = ::rpgstat.settingmap.walkspd;	//	操作モードでスピード変化？
-		if( crimbing){
-			vec( 0.0, climbvec( cdir) * spd, 0.0);
-			if( vec.y < 0.0){	//	降りてる場合は地面に立ったら終わり
-				local r = rp3d.move( vec, dt, -0.05);
-				if( r.gy){
-					crimbing = false; landed = true; vec( 0.0);
-				}
-			}else
-			if( vec.y > 0.0){	//	登ってる場合はハシゴの端に着いたかチェック。
-				local r = rp3d.move( vec, dt);
-				if( !checkLadder()){	//	登り先でハシゴが無い
-					//	ハシゴを降りるスペースがあるかチェック
-					local spcbox = #b3Shape.createBox( 0.4, 0.22, 0.22);
-					if( hasSpace( m_1.identity().translate( rp3d.pos).rotate( rp3d.dir, 0, 0).translate( 0.0, 0.75, 0.5), spcbox)){
-						local p = Vector3D( 0, 0.5, 0.75).rotate( rp3d.dir, 0, 0).add( rp3d.pos);
-						p.y = (p.y*2.0|0)*0.5;	//	ブロックのY座標に丸める
-						mvfunc = rp3d.moveTo({ pos=p, spd=3.0 });	//	登り先の位置まで
-						crimbing = false; landed = true; vec( 0.0);
-					}else{	//	ハシゴを降りる場所が無い＝壁でハシゴが途切れた。
-						rp3d.move( vec, -dt);
-					}
-				}
-			}
-			ani.id = "crimb";
-			ani.part = cdir ? ST_EN : ST;
-		}else{
-			if( cdir) rp3d.dir = (cdir-1)*(Math.PI2/16.0) + ::rpgstage.camdir;
-			vec( 0, vec.y, !!cdir*spd).rotate( rp3d.dir, 0, 0);
-			//	ハシゴ登りチェック。pからvに向けてハシゴのコリジョンがあるか、そのハシゴの正面からぶつかったかもしくは、真下にハシゴがある
-			local li = cdir && checkLadder();	// li: ladder info
-			if( li){
-				crimbing = true;
-				mvfunc = rp3d.moveTo( {pos=li.pos, dir=li.dir, spd=3.0});	//	liの位置はハシゴの目の前、dirはハシゴに向かう向き
-			}else{	//	ハシゴが無いので普通の移動
-				if( !landed){	//	ジャンプ又は落下中
-					if( vec.y > 0.0) ani.id = "jump";
-					local r = rp3d.move( vec, dt);
-					if( r.gy){
-						vec.y = 0.0;
-						landed = true;
-					}else{
-						vec.y = Math.max( -16.0, vec.y-0.03*dt);
-					}
-					rp3d.mountTo( r["mnt"]);
-				}else{	//	歩行中／停止中
-					local r = rp3d.move( vec, dt, -Math.max( 0.25, vec.length()*dt*0.001+0.1));
-					if( !r.gy){	//	地面が無くなった=落下開始
-						ctrlock = 100;
-						vec.y = 0.4;	//	落下開始時には少しだけ上方向のベクトルを与える
-						landed = false;
-					}
-					//	anime
-					ani.id = cdir?"dash":"stand";
-					ani.part = ST_EN;
-					rp3d.mountTo( r["mnt"]);
-				}
-			}
-		}
-		rp3d.anime2( ani);
-	}
-
 	//	※RPG3DObjectのメソッドとして作ってもいいが、使うのがここぐらいなので
 	//	ハシゴの正面にぶつかっている場合、もしくは上からハシゴの上端に乗った場合
 	function checkLadder(){
-		local b3body = rp3d.b3body, shp = b3body.getShape(), b3world = rpgstage.b3world;
+		local b3body = rp3d.b3body, shp = b3body.getShape(), b3world = stage.b3world;
 		local pos1 = v_1( 0, rp3d.offsy, 0.01).rotate( rp3d.dir, 0, 0).add( rp3d.pos);
 		local b3res = b3world.contactTest( 0, shp, pos1, -1, G_STAGE);
 		local chkbtm = false;
@@ -220,22 +160,91 @@ class PlayerMoveAction
 			local w = shp.getBounds( null, r_1).r;
 			if( chkbtm){	//	下のハシゴに上から乗った場合。
 				local p = Vector3D( 0, 0, -w).rotate( fb.rot*Math.HPI).add( fb.x*0.5, rp3d.pos.y+0.75, fb.z*0.5);
-				return { pos=p, dir= fb.rot*Math.HPI };
+				return { pos=p, dir= fb.rot*Math.HPI, up=false };
 			}else{
 				local fbn = v_1( 0, 0, 1).rotate( fb.rot * Math.HPI);
 				local n = v_2( hb.nx, hb.ny, hb.nz);
 				if( fbn.dot( n) <= -0.99){	//	柱の正面に接触している場合、完全に正面に立てるように位置を計算して返す。
 					local p = Vector3D( fb.x*0.5, rp3d.pos.y, fb.z*0.5).add( hb.nx*w, 0, hb.nz*w);	//	y座標は同じ
-					return { pos=p, dir= fb.rot*Math.HPI };
+					return { pos=p, dir= fb.rot*Math.HPI, up=true };
 				}
 			}
 		}
 	}
 
+	function startClimbing( li){
+		crimbing = true;
+		mvfunc = rp3d.moveTo( {pos=li.pos+Vector3D(0,li["up"]?0:-1.0,0), dir=li.dir, spd=3.0});	//	liの位置はハシゴの目の前、dirはハシゴに向かう向き
+	}
+
+	function updateClimbing( dt){
+		local spd = ::rpgstat.settingmap.walkspd * 0.75;
+		vec( 0.0, climbvec( cdir) * spd, 0.0);
+		if( vec.y < 0.0){	//	降りてる場合は地面に立ったら終わり
+			local r = rp3d.move( vec, dt, -0.05);
+			if( r.gy){
+				crimbing = false; landed = true; vec( 0.0);
+			}
+		}else
+		if( vec.y > 0.0){	//	登ってる場合はハシゴの端に着いたかチェック。
+			local r = rp3d.move( vec, dt);
+			if( !checkLadder()){	//	登り先でハシゴが無い
+				//	ハシゴを降りるスペースがあるかチェック
+				local spcbox = #b3Shape.createBox( 0.4, 0.22, 0.22);
+				if( hasSpace( m_1.identity().translate( rp3d.pos).rotate( rp3d.dir, 0, 0).translate( 0.0, 0.75, 0.5), spcbox)){
+					local p = Vector3D( 0, 0.5, 0.75).rotate( rp3d.dir, 0, 0).add( rp3d.pos);
+					p.y = (p.y*2.0|0)*0.5;	//	ブロックのY座標に丸める
+					mvfunc = rp3d.moveTo({ pos=p, spd=3.0 });	//	登り先の位置まで
+					crimbing = false; landed = true; vec( 0.0);
+				}else{	//	ハシゴを降りる場所が無い＝壁でハシゴが途切れた。
+					rp3d.move( vec, -dt);
+				}
+			}
+		}
+		ani.id = "crimb";
+		ani.part = cdir ? ST_EN : ST;
+	}
+
+	//	指定した位置に指定した形状が置けるかどうかを判定する。
 	function hasSpace( mat, shp){
-		local b3world = rpgstage.b3world;
+		local b3world = stage.b3world;
 		local b3res = b3world.contactTest( 1, shp, mat, -1, G_STAGE);
 		return !b3res.len();
+	}
+
+	//	指定した位置から着地可能な地面があるかチェック。スペースの確認には0.5m半径の円柱を用いる。
+	function checkGround( pos, dy){
+		local shp = #b3Shape.createCylinder( 0.499, 1.0, 0.499), b3world = stage.b3world, b3body = rp3d.b3body;
+		local vvy = dy;
+		local pos0 = v_1( pos ).add( 0.0, 1.0, 0.0);
+		local vec = v_2( 0.0, vvy, 0.0);
+		local b3res = b3world.convexSweepTest( 0, shp, pos0, vec, G_CHARA, G_STAGE|G_CHARA|G_OBJECT);
+		local r = null;
+		foreach( br in b3res){
+			if( br.bodyb == b3body) continue;	//	自分自身にも当たるけど無視
+			local ny = br.normal.y, sn = br.surfnormal;	//	sweeptestの場合はnormalは正規ベクトル
+			if( ny > FLOORANGLE && (!sn || sn.y>FLOORANGLE)){// || (ny > 0.03 && sn && sn.y > FLOORANGLE/* && br.pointb.y < pos.y+width*/)){	//	カプセルの下半球が触れてる床のみ採用
+				local f = br.fraction;	//	b3resはfractionで昇順ソートされている
+				local gy = Math.clamp( pos0.y + vec.y*f -1.0, -128.0, 128.0);
+				local ma3d = br.bodyb.ref;
+				r = gy; break;
+			}
+		}
+		if( r != null){
+			m_1.identity().translate( pos.x, r+1.01, pos.z);	//	ちょっと浮かせて誤差を無視
+			if( !hasSpace( m_1, shp)) return null;
+			//	XZ4つの地面ブロックが揃っているかチェック
+			local bits = BLK_FULLOCCLUDE | BLK_SOLID;
+			for( local l = 0;l < 4;l ++){
+				local dx = (l&1) ? 0.5 : -0.5, dz = (l&2) ? 0.5 : -0.5;
+				local b = stage.bw.blockat( (pos.x+dx)*2, r*2-0.01, (pos.z+dz)*2);
+				local bf = Block.getFlags( b);
+				if( (bf&bits) != bits) return null;
+			}
+			return {
+				pos = Vector3D( pos.x, r, pos.z)	//	着地位置
+			};
+		}
 	}
 	
 	//	メインイベントが開始してキャラの自動移動が入った際に、まず呼び出される。
@@ -459,3 +468,288 @@ class PlayerMoveController
 		}
 	}
 }
+
+
+////////////////////////////////////////////////////////////////////////////////
+//
+//	アクションモード定義。プラグインなどで追加可能
+//	updateAction関数は全ての動作、操作を処理する。
+
+
+//	人間キャラのアクションモード。ジャンプ、ハシゴ昇り降りが可能。
+//	
+local HumanActionMode = 
+{
+	key = "human"
+	name = "Human"
+
+	//	
+	function startMode(){
+	}
+
+	function endMode(){
+	}
+
+	//	this=PlayerMoveActionのインスタンス
+	function updateAction( dt){
+		//	アクションが指定されていれば優先的に使用してその間コントロール移動は行わない。
+		if( mvfunc && (mvfunc = mvfunc( dt))) return;
+		//	それぞれのキー入力に対する処理。コントロールロック中やメインイベント中は通さないように
+		local consumed = updateControl( dt, @( st){
+			local cid = st.cid, v = st.val;
+			switch( cid){
+			case CTRL_MOVE:
+				cdir = v;
+				break;
+			case CTRL_JUMP:
+				if( v && landed && !crimbing && isJumpable()){
+					local vy = getJumpHeight();
+					if( vy){	// vy==0の時はジャンプ禁止
+						landed = false;
+						vec.y = vy;
+					}
+				}
+				break;
+			case CTRL_SEARCH:
+				if( v && landed && stage.searchdst){
+					stage.searchpush = 80;	//	80ms調べる操作を有効化
+				}
+				break;
+			case CTRL_MENU:
+			case CTRL_ETC:
+				if( v && landed) openMenu( cid);
+				break;
+			}
+		});
+		if( consumed) return;
+		//	実際の移動処理
+		local spd = ::rpgstat.settingmap.walkspd;	//	操作モードでスピード変化？
+		if( crimbing){
+			updateClimbing( dt);
+		}else{
+			if( cdir) rp3d.dir = (cdir-1)*(Math.PI2/16.0) + stage.camdir;
+			vec( 0, vec.y, !!cdir*spd).rotate( rp3d.dir, 0, 0);
+			//	ハシゴ登りチェック。pからvに向けてハシゴのコリジョンがあるか、そのハシゴの正面からぶつかったかもしくは、真下にハシゴがある
+			local li = cdir && checkLadder();	// li: ladder info
+			if( li){
+				startClimbing( li);
+			}else{	//	ハシゴが無いので普通の移動
+				if( !landed){	//	ジャンプ又は落下中
+					if( vec.y > 0.0) ani.id = "jump";
+					local r = rp3d.move( vec, dt);
+					if( r.gy){
+						vec.y = 0.0;
+						landed = true;
+					}else{
+						vec.y = Math.max( -16.0, vec.y-0.03*dt);
+					}
+					rp3d.mountTo( r["mnt"]);
+				}else{	//	歩行中／停止中
+					local r = rp3d.move( vec, dt, -Math.max( 0.25, vec.length()*dt*0.001+0.1));
+					if( !r.gy){	//	地面が無くなった=落下開始
+						ctrlock = 100;
+						vec.y = 0.4;	//	落下開始時には少しだけ上方向のベクトルを与える
+						landed = false;
+					}
+					//	anime
+					ani.id = cdir?"dash":"stand";
+					ani.part = ST_EN;
+					rp3d.mountTo( r["mnt"]);
+				}
+			}
+		}
+		rp3d.anime2( ani);
+	}
+};
+
+//	船のアクションモード。移動は現在の平面のみ。陸地に接してAボタンで上陸。
+//	
+local ShipActionMode = 
+{
+	key = "ship"
+	name = "Ship"
+
+	//	
+	function startMode(){
+		RPGMain.buttonhelp( "vehicle");
+		if( stage == ::rpgstage){
+			stage.addCameraMotion( {type=0, zoom=4.0, time=2000, easing=2});
+		}else{	//	ステージ切り替え中。
+			local st = stage;
+			setTimeout( @(){
+				st.addCameraMotion( {type=0, zoom=6.0, time=0, easing=2});
+			}, 1);
+		}
+	}
+
+	function endMode(){
+		RPGMain.buttonhelp( "stage");
+		stage.resetCamerawork( { fade=1000, easing=2});
+	}
+
+	//	this=PlayerMoveActionのインスタンス
+	function updateAction( dt){
+		//	アクションが指定されていれば優先的に使用してその間コントロール移動は行わない。
+		if( mvfunc && (mvfunc = mvfunc( dt))) return;
+		//	進行方向に船から降りられる陸地があるかチェック。
+		//	進行方向+1.5mを中心に4つのレイテスト。同じ高さなら上陸可能と判断する
+		local checkGetoff(){
+			local h = 1.51;	//	3ブロック高いところまで
+			local cpos = Vector3D( 0, 0, 1.5).rotate( rp3d.dir, 0, 0).add( rp3d.pos);
+			cpos.scale( 2.0).round().scale( 0.5).add( 0, h, 0);	//	ブロックにスナップ
+			local r = checkGround( cpos, -h-0.01);
+			if( r){
+				return {
+					pos = r.pos,
+				};
+			}
+		}
+		local goff = checkGetoff();
+		//	それぞれのキー入力に対する処理。コントロールロック中やメインイベント中は通さないように
+		local consumed = updateControl( dt, @( st){
+			local cid = st.cid, v = st.val;
+			switch( cid){
+			case CTRL_MOVE:
+				cdir = v;
+				break;
+			case CTRL_SEARCH:
+				if( v && landed && stage.searchdst && stage.searchdst != stage.actiontgt){
+					stage.searchpush = 80;	//	80ms調べる操作を有効化
+				}else
+				if( v && goff){
+					//	上陸処理。
+					stage.setStageSetting( "player3d", null);
+					local ev = stage.getEvent( delete stage.stat.statmap["vehiclename"]);
+					if( ev){
+						ev.evar.A = false;	//	非表示状態を解除
+						ev.setPosition( rp3d.getPosition());
+						ev.restart();
+					}
+					stage.setStageSetting( "playeraction", "human");
+					mvfunc = rp3d.jumpTo( { target=goff.pos, g=6.0, spd=5.0 });
+					return true;
+				}
+				break;
+			case CTRL_MENU:
+			case CTRL_ETC:
+				if( v) openMenu( cid);
+				break;
+			}
+		});
+		if( consumed) return;
+		//	実際の移動処理
+		//	船はXZ平面での移動のみ。上にも下にも移動してはいけない
+		local spd = ::rpgstat.settingmap.walkspd;	//	操作モードでスピード変化？
+		if( cdir) rp3d.dir = (cdir-1)*(Math.PI2/16.0) + stage.camdir;
+		vec( 0, 0, !!cdir*spd).rotate( rp3d.dir, 0, 0);
+		local y0 = rp3d.pos.y;
+		local r = rp3d.move( vec, dt, 0.0);
+		rp3d.pos.y = y0;	//	元のYを強制
+		//	anime
+		ani.id = cdir?"dash":"stand";
+		ani.part = ST_EN;
+		rp3d.anime2( ani);
+		rp3d.anime2( {id="stand",spd=1.0,part=ST_EN});
+	}
+}
+
+
+
+//	船のアクションモード。移動は現在の平面のみ。陸地に接してAボタンで上陸。
+//	
+local AirshipActionMode = 
+{
+	key = "airship"
+	name = "Airship"
+
+	//	
+	function startMode(){
+		rp3d.throuthfin = true;	//	穴や海の境目を通過できるようにする。
+		RPGMain.buttonhelp( "vehicle");
+		if( stage == ::rpgstage){	//	moveToはここに入れるべきじゃないなーーー
+			mvfunc = rp3d.moveTo( { pos=rp3d.pos + Vector3D( 0, 3.0, 0), time=500, easing=3 });
+			stage.addCameraMotion( {type=0, zoom=6.0, time=2000, easing=2});
+		}else{	//	ステージ切り替え中。
+			local st = stage;
+			setTimeout( @(){
+				st.addCameraMotion( {type=0, zoom=6.0, time=0, easing=2});
+			}, 1);
+		}
+	}
+
+	function endMode(){
+		rp3d.throuthfin = false;
+		RPGMain.buttonhelp( "stage");
+		stage.resetCamerawork( { fade=1000, easing=2});
+	}
+
+	//	this=PlayerMoveActionのインスタンス
+	function updateAction( dt){
+		//	アクションが指定されていれば優先的に使用してその間コントロール移動は行わない。
+		if( mvfunc && (mvfunc = mvfunc( dt))) return;
+		//	進行方向に船から降りられる陸地があるかチェック。
+		//	進行方向+1.5mを中心に4つのレイテスト。同じ高さなら上陸可能と判断する
+		local checkGetoff(){
+			local cpos = Vector3D( rp3d.pos).scale( 2.0).round().scale( 0.5);	//	ブロックにスナップ
+			local r = checkGround( cpos, -4.01);
+			if( r){
+				return { pos = r.pos, };
+			}
+		}
+		local goff = checkGetoff();
+		//	それぞれのキー入力に対する処理。コントロールロック中やメインイベント中は通さないように
+		local consumed = updateControl( dt, @( st){
+			local cid = st.cid, v = st.val;
+			switch( cid){
+			case CTRL_MOVE:
+				cdir = v;
+				break;
+			case CTRL_SEARCH:
+				if( v && landed && stage.searchdst && stage.searchdst != stage.actiontgt){
+					stage.searchpush = 80;	//	80ms調べる操作を有効化
+				}else
+				if( v && goff){
+					//	上陸処理。
+					local stage = stage;
+					mvfunc = rp3d.moveTo( { pos=goff.pos, time=500, easing=2, next=@(){
+						stage.setStageSetting( "player3d", null);
+						local ev = stage.getEvent( delete stage.stat.statmap["vehiclename"]);
+						if( ev){
+							ev.evar.A = false;	//	非表示状態を解除
+							ev.setPosition( rp3d.getPosition());
+							ev.restart();
+						}
+						stage.setStageSetting( "playeraction", "human");
+					}});
+					return true;
+				}
+				break;
+			case CTRL_MENU:
+			case CTRL_ETC:
+				if( v) openMenu( cid);
+				break;
+			}
+		});
+		if( consumed) return;
+		//	実際の移動処理
+		//	船はXZ平面での移動のみ。上にも下にも移動してはいけない
+		local spd = ::rpgstat.settingmap.walkspd * 1.5;	//	操作モードでスピード変化？
+		if( cdir) rp3d.dir = (cdir-1)*(Math.PI2/16.0) + stage.camdir;
+		vec( 0, 0, !!cdir*spd).rotate( rp3d.dir, 0, 0);
+		local y0 = rp3d.pos.y;
+		local r = rp3d.move( vec, dt, 0.0);
+		rp3d.pos.y = y0;	//	元のYを強制
+		//	anime
+		ani.id = cdir?"dash":"stand";
+		ani.part = ST_EN;
+		rp3d.anime2( ani);
+		rp3d.anime2( {id="stand",spd=1.0,part=ST_EN});
+	}
+}
+
+
+
+
+PlayerMoveAction.addActionMode( HumanActionMode);
+PlayerMoveAction.addActionMode( ShipActionMode);
+PlayerMoveAction.addActionMode( AirshipActionMode);

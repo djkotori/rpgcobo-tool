@@ -345,7 +345,7 @@ import GamepadStateID;
 			st = cmd.stage;
 			st.camwork.recover( st);	//	カメラワークのリセット
 			st.setPaused( true);		//	念のためポーズ
-			st.changePlayer3D( st.stat.statmap.playermodel);	//	mmm??
+			st.updatePlayer3D();		//	キャラの表示・操作状態を更新
 			RPGMain.changeActiveStage( st);
 			RPGMain.buttonhelp( "stage");	//	デフォルトのボタンヘルプ
 			//	元のステージでなっていたBGMを途中から復帰させる。無い場合は今のBGMが継続していく。
@@ -867,11 +867,15 @@ import GamepadStateID;
 	btnhelpmap = {
 		title = [ [BTN_A,"$T.btn_apply"], [BTN_B,"$T.btn_back"], [BTN_BACK, "$T.btn_pause"] ],
 		stage = [ [BTN_A,"$T.btn_search"], [BTN_B,"$T.btn_jump"], [BTN_X,"$T.btn_menu"], [BTN_BACK, "$T.btn_pause"] ],
+		vehicle = [ [BTN_A,"$T.btn_search / $T.btn_getoff"], [BTN_X,"$T.btn_menu"], [BTN_BACK, "$T.btn_pause"] ],
 		battle = [ [BTN_A,"$T.btn_apply"], [BTN_B,"$T.btn_back"], [BTN_X,"$T.btn_skillinfo"], [BTN_Y,"$T.btn_auto"], [BTN_BACK, "$T.btn_pause"] ],
 		menu = [ [BTN_A,"$T.btn_apply"], [BTN_B,"$T.btn_back"], [BTN_BACK, "$T.btn_pause"] ],
 		menu_s = [ [BTN_A,"$T.btn_apply"], [BTN_B,"$T.btn_back"], [BTN_Y,"$T.btn_sort"], [BTN_BACK, "$T.btn_pause"] ],
 		menu_p = [ [BTN_A,"$T.btn_apply"], [BTN_B,"$T.btn_back"], [BTN_LR,"$T.btn_page"], [BTN_BACK, "$T.btn_pause"] ],
 		menu_sp = [ [BTN_A,"$T.btn_apply"], [BTN_B,"$T.btn_back"], [BTN_Y,"$T.btn_sort"], [BTN_LR,"$T.btn_page"], [BTN_BACK, "$T.btn_pause"] ],
+
+		//
+		stage = [ [BTN_A,"$T.btn_search"], [BTN_B,@() rpgstage.player3d["mainaction"].isJumpable() ? "$T.btn_jump" : "[#aaa]$T.btn_jump[#fff]"], [BTN_X,"$T.btn_menu"], [BTN_BACK, "$T.btn_pause"] ],
 	};
 	
 	_btnhelp = null;
@@ -882,14 +886,18 @@ import GamepadStateID;
 		if( typeof( kma) == SS_STRING) kma = btnhelpmap[kma];	//	stringキー
 		local ret = _btnhelp;
 		_btnhelp = kma;
-		local sb = (StringBuffer()).clear();
 		if( _btnhelp){
-			foreach( km in kma){
-				local v = km[1], c = km[0];
-				sb .. buttonicon( c) .. " " .. lang( v) .. "    ";
-			}
+			local sb = (StringBuffer()).clear();
+			::rootview.bindValue( "btninfolbl", @(){
+				sb.clear();
+				foreach( km in kma){
+					local v = km[1], c = km[0];
+					if( typeof( v) == SS_CLOSURE) v = v();
+					sb .. buttonicon( c) .. " " .. lang( v) .. "    ";
+				}
+				return rtf( string( sb));
+			});
 		}
-		::rootview.setValue( "btninfolbl", string( sb));
 		return ret;
 	}
 }

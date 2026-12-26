@@ -2400,6 +2400,7 @@ eventcmd .. {
 			{ lbl="$T.movetype_walk", val="walk", }
 			{ lbl="$T.movetype_dash", val="dash", }
 			{ lbl="$T.movetype_jump", val="jump", }
+			{ lbl="$T.movetype_linear", val="linear", }
 			{ lbl="$T.movetype_warp", val="warp", }
 			"-"
 			{ lbl="$T.movetype_obj", val="obj", }

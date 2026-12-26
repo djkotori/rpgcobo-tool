@@ -691,6 +691,12 @@ class MapGenDialog extends UndoableDialog
 
 class MapGenDialog.MapGenCanvas extends CanvasBehavior
 {
+	constructor( v, h){
+		super( v, h);
+		camwork.znear = 0.5;
+		camwork.zfar = 1000.0;
+	}
+
 	function _getlocalmouse(){
 		local ms = ::rootview.mouses[0];
 		local pv = view, p = Vector3D( ms.mousex, ms.mousey, 0.0).transform( pv.getInvMatrix());

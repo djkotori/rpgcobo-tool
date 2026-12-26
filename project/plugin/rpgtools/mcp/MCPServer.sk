@@ -207,7 +207,7 @@ class MCPServer
 				"title": "RPG-Cobo MCP Server",
 				"version": "0.1.0"
 			},
-			// "instructions": "Optional instructions for the client"
+			"instructions": "For RPG-Cobo map creation or substantive map editing, call rpgcobo_editor_map_get_generation_guide before planning changes. Follow that guide, then use catalog previews, dry-run edits, captures, and validation iteratively."
 		};
 	}
 

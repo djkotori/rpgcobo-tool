@@ -437,8 +437,8 @@ class RPGEventRunner
 			}
 			break;
 		}
-		//	表示キャラを変更？
-		::rpgstage.changePlayer3D( ::rpgstage.stat.statmap.playermodel);	//	mmm??
+		//	表示キャラを更新
+		::rpgstage.updatePlayer3D();
 	}
 
 	function jobOp( cmd){
@@ -1083,7 +1083,7 @@ class RPGStageEventRunner extends RPGEventRunner
 		stage = stg;
 		spawndist = data.spawndist;
 		local p = data.pos;
-		spawnpos = (p[0]*0.5, p[1]*0.5, p[2]*0.5, p[3]*Math.HPI);
+		spawnpos = evr["_savepos"] || (p[0]*0.5, p[1]*0.5, p[2]*0.5, p[3]*Math.HPI);	//	イベント変数に保存された場所があればそれを使用
 		evar = clone (evr || inievar);
 		pagelist = data["page"] || RPGSystem.eventrole[data["role"]]["defpage"];
 	}
@@ -1122,19 +1122,40 @@ class RPGStageEventRunner extends RPGEventRunner
 		}
 		return es;
 	}
+
+	//	イベントの位置を設定する。spawnposも更新される。
+	function setPosition( p){
+		spawnpos = clone p;
+		if( data["savepos"]) evar["_savepos"] <- spawnpos;
+		if( rp3d){
+			rp3d.setPosition( spawnpos);
+			rp3d.updateMatrix();
+		}
+	}
 	
 	//	イベントをステージ等に配置してから呼び出す
 	function start(){
 		thread = newthread( "RPGEvent thread[%S]" % evid);
 		thread.call( run, this);	//	ロード時に登場してたら
 	}
+
+	function restart(){
+		if( thread){
+			thread.wakeupThrow( "interrupt");
+		}
+		start();
+		update( 1);
+	}
 	
 	function run(){
 		//	startからの初回実行時は、デポップモードかスカウトモードかを判定して、run_depop()かrun_scout()に移行する。
 		try{
 			if( evar["_depop"]) run_depop();
-			else if( mode) run_scout();
+			else if( mode){
+				run_scout();
+			}
 		}catch( ex){
+			if( ex == "interrupt") return;
 			printexception( ex);
 			suspend();
 		}
@@ -1142,6 +1163,7 @@ class RPGStageEventRunner extends RPGEventRunner
 			try{
 				run_sleep();
 			}catch( ex){
+				if( ex == "interrupt") return;
 				printexception( ex);
 				suspend();
 			}
@@ -1176,7 +1198,8 @@ class RPGStageEventRunner extends RPGEventRunner
 	function despawn(){
 		if( rp3d){
 			local p = v_0( rp3d.pos).add( rp3d.pivot);
-			spawnpos = (p.x,p.y,p.z,rp3d.dir);	//	保存される
+			spawnpos = (p.x,p.y,p.z,rp3d.dir);	//	保存されるがREMAP時には初期位置に戻る
+			if( data["savepos"]) evar["_savepos"] <- spawnpos;	//	saveposが有効なら、現在位置をイベント変数に保存する。
 			rp3d.kill();
 			rp3d = null;
 		}
@@ -1223,6 +1246,13 @@ class RPGStageEventRunner extends RPGEventRunner
 					rp3d.mainaction = null;
 				}
 			}
+			local b = rp3d.b3body, m = rp3d.b3body.mask;
+			if( p["colide"] == false){
+				m &= ~CollisionGroupID.G_CHARA;
+			}else{
+				m |= CollisionGroupID.G_CHARA;
+			}
+			b.setCollisionFilter( b.group, m);
 		}
 	}
 	

@@ -285,7 +285,7 @@ class ManualActionDialog extends UndoableDialog
 		}
 		if( !seltab) seltab = "event";
 		local _seltab = seltab;
-		tabs.selectTab( @( v) v.val == _seltab );
+		tabs.selectTab( _seltab );
 		//	
 		placeEvents();
 		sel3d = getEvent3D( seltab);
@@ -365,7 +365,7 @@ class ManualActionDialog extends UndoableDialog
 
 	//	
 	function changeTab( t){
-		tabs.selectTab( @( v) v.val==t);
+		tabs.selectTab( t);
 		local new3d = sel3d = getEvent3D( t);
 		seltab = t;
 		foreach( i, v in data){
@@ -462,7 +462,7 @@ class ManualActionDialog extends UndoableDialog
 			showItemContextMenu( e);
 			break;
 		case "LIST":	//	tabsのこと。。。
-			local tab = tabs.tabitems[e.actioncmd].val;
+			local tab = e.actioncmd;
 			if( e.isMouseDown( BUTTON2_MASK)){
 				showTabMenu( e, tab)
 			}else{

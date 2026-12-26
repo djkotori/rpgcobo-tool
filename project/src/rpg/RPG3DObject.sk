@@ -180,6 +180,7 @@ class RPG3DObject extends SK3DObject
 		"wing" = animelist_wing,
 		"box" = animelist_box,
 		"obj" = animelist_obj,
+		"vehicle" = animelist_leg4,
 	};
 	
 	static diroffs = Math.PI;	//	ボクセルキャラ等はモデリング時に-Z方向を向いているので無理やり回転
@@ -199,7 +200,7 @@ class RPG3DObject extends SK3DObject
 
 	mount = null;				//	MountState : 動く地面に乗っている状態。
 	mountable = false;			//	乗っかることができる RPG3DMapAssetのみtrue
-
+	throuthfin = false;			//	フィン型の壁抜けフラグ。trueの場合、水や穴に出来た透明の壁をすり抜ける。
 	
 	//	移動アクション
 	mainaction = null;			//	PlayerMoveAction | EventMoveAction : 操作の入力処理とオブジェクトの移動を兼ねる。
@@ -281,12 +282,15 @@ class RPG3DObject extends SK3DObject
 	//	p:(x,y,z,dir)
 	function setPosition( p){
 		basepos = clone p;
-		// prevpos << pos << p;	error????????
 		prevpos( pos( p));
 		if( 3 in p) setDir( p[3]);
 		matdirty = true;
 	}
 
+	function getPosition(){
+		return [pos.x, pos.y, pos.z, dir];
+	}
+	
 	function resetPosition(){
 		prevpos( pos( basepos));
 		if( 3 in basepos) setDir( basepos[3]);
@@ -334,6 +338,7 @@ class RPG3DObject extends SK3DObject
 			}
 			updatepos( dt);
 		}
+		if( !alive) return false;
 		local b = super.update( dt, pmatdirty);
 		if( light){
 			gmat.mult34( light.ref.mat, m_1);
@@ -682,6 +687,7 @@ class RPG3DObject extends SK3DObject
 			local pv = v_2( 0.0), mv = v_3( 0.0);
 			foreach( i,br in b3res){
 				if( br.bodyb == b3body) continue;	//	自分自身にも当たるけど無視
+				if( throuthfin && br.partidb>=252) continue;	//	透明壁抜けモード
 				local n = br.normal, nlen = n.length();
 				if( nlen < 0.001) continue;
 				if( br.dotSurfaceNormal() < 0.707) continue;	//	衝突面との角度差が45°以上ある場合は押し戻しの必要なし。ポリゴン面が連続していることが前提。
@@ -790,16 +796,17 @@ class RPG3DObject extends SK3DObject
 	
 	//	指定した座標まで直線的に移動する。当たり判定、接地チェックは行わない。
 	function moveTo( t){
-		local self = this, time = (0.0,), ease = Easing.easeLinear;
+		local self = this, time = (0.0,);
+		local ease = RPGProperties.easinglist[t["easing"]]["func"] || ::Easing.presets[1];
 		local p1 = t.pos;
 		return @( dt){
 			self.matdirty = true;
-			local p0 = #self.pos, p1 = #t.pos, dur = #float( t["time"] || p0.hypot( p1)/t.spd*1000);
+			local p0 = #Vector3D( self.pos), p1 = #t.pos, dur = #float( t["time"] || p0.hypot( p1)/t.spd*1000);
 			local w = (time[0]+=dt) / dur;
 			self.dir ??= t["dir"];
 			if( w >= 1.0){
 				self.pos( p1);
-				return null;
+				return t["next"];
 			}else{
 				p0.lerp( p1, ease( w), self.pos);
 				return callee();
@@ -1456,6 +1463,7 @@ class RPG3DVoxChara extends RPG3DObject
 	motpath = null;
 	optchk = null;
 	
+	synccharavox = true;
 
 	function getSearchButtonLabel(){
 		return fget( event["page"], "searchtext", this, event["data"]) ?? ((bonetype=="leg2"||bonetype=="leg4") ? "$T.btn_talk" : "$T.btn_search");
@@ -1622,7 +1630,7 @@ class RPG3DVoxChara extends RPG3DObject
 			m.misccol0 = (m.gsel<<24) | ((m.visiblemask&4096)*(255<<4));
 		}
 		//	装備ボクセルの更新チェックはオプションが変化した場合のみ行う。参照が違うかチェックするだけで良し
-		if( optchk != rpgobj["options"]){
+		if( synccharavox && optchk != rpgobj["options"]){
 			optchk = rpgobj["options"];
 			updateEquipVox();
 			updateMotionPath();

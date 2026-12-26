@@ -23,6 +23,7 @@ class MapEditor extends EditorViewBase
 	mapid = null;			//	bwがマップとリンクしていたら"M000"となる。パスが/data/mapdata/M999.bwのフォーマットの時にリンクとみなす。
 	saveinimap = false;		//	conf.setting.inimapをセーブするべきか。するときはconf.setting丸ごとのセーブになる
 	voxloadseq = 0;			//	
+	mcprev = 0;				//	MCPから取得する変更リビジョン
 	
 	//	view
 	canvas = null;			//	MapCanvas
@@ -185,6 +186,20 @@ class MapEditor extends EditorViewBase
 		}
 	}
 
+	function submitOp( redo, undo, trk=null){
+		super.submitOp( redo, undo, trk);
+		++mcprev;
+	}
+
+	function mergeOp( redo, undo, trk=null){
+		super.mergeOp( redo, undo, trk);
+		++mcprev;
+	}
+
+	function bumpMCPRevision(){
+		++mcprev;
+	}
+
 	function refresh(){
 		tool?.refresh();
 	}
@@ -230,14 +245,18 @@ class MapEditor extends EditorViewBase
 		if( tool?.execMenu( m)) return true;
 		switch( m["uid"]){
 		case "menu_edit_undo":
-			op.undo();
-			refresh();
-			::skstudio.updateChangeFile( this);
+			if( op.undo()){
+				bumpMCPRevision();
+				refresh();
+				::skstudio.updateChangeFile( this);
+			}
 			return true;
 		case "menu_edit_redo":
-			op.redo();
-			refresh();
-			::skstudio.updateChangeFile( this);
+			if( op.redo()){
+				bumpMCPRevision();
+				refresh();
+				::skstudio.updateChangeFile( this);
+			}
 			return true;
 		case "menu_file_save":
 			save();

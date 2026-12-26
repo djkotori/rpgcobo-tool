@@ -73,6 +73,7 @@ class RPGCameraworkStandard extends RPGCamerawork
 	//	
 	function updateBody( stage, dt){
 		local tgtloc = stage.getLocation( target);	//	毎回取得。
+		zoom = data.viewport;		//	毎回リセット
 		//	回転は先に確定。
 		hpb( roffs).scale( Math.DTOR);
 		local cam0 = #Camera();

@@ -1,0 +1,249 @@
+class MapMCPRender
+{
+	static function imageMetrics( img){
+		local count=0,dark=0,bright=0,sum=0,sum2=0,edges=0,edgecount=0;
+		local step=Math.max(int(img.width/160),1);
+		for(local y=step;y<img.height-step;y+=step){
+			for(local x=step;x<img.width-step;x+=step){
+				local c=img[y*img.width+x];
+				local lum=((c&255)*77+((c>>>8)&255)*150+((c>>>16)&255)*29)/256;
+				sum += lum; sum2 += lum*lum; ++count;
+				if(lum<24) ++dark;
+				if(lum>235) ++bright;
+				local c2=img[y*img.width+x+step];
+				local lum2=((c2&255)*77+((c2>>>8)&255)*150+((c2>>>16)&255)*29)/256;
+				edges += Math.abs(lum-lum2); ++edgecount;
+			}
+		}
+		local avg=count?float(sum)/count:0;
+		local variance=Math.max(0,(count?float(sum2)/count:0)-avg*avg);
+		return {
+			averageLuminance=avg/255.0,contrast=Math.sqrt(variance)/255.0,
+			darkPixelRatio=count?float(dark)/count:0,
+			clippedBrightRatio=count?float(bright)/count:0,
+			edgeContrast=edgecount?float(edges)/edgecount/255.0:0,
+		};
+	}
+
+	static function evaluate( args){
+		local captureArgs=clone args;
+		captureArgs.cameras = args["cameras"]||[
+			{name="game"},
+			{name="south",lookAt=args["lookAt"]||null,offset=args["cameraOffset"]||[24,18,-28]},
+		];
+		captureArgs.width=int(args["width"]??384);
+		captureArgs.height=int(args["height"]??256);
+		local rendered=capture(captureArgs),views=[];
+		foreach(i,image in rendered.images){
+			local metric=imageMetrics(image);
+			metric.name <- rendered.manifest.views[i].name;
+			local penalties=0,issues=[];
+			if(metric.darkPixelRatio>0.45){penalties+=35;issues .. "very dark";}
+			if(metric.contrast<0.08){penalties+=25;issues .. "low contrast";}
+			if(metric.clippedBrightRatio>0.20){penalties+=20;issues .. "bright clipping";}
+			metric.score <- Math.max(0,100-penalties);
+			metric.issues <- issues;
+			views .. metric;
+		}
+		local total=views.reduce(@(v,x) x+v.score,0);
+		return {score=length(views)?total/length(views):null,views=views};
+	}
+
+	static function textureImage( tex){
+		local img=RGBAImage(tex.width,tex.height),old=skSetRenderTarget(tex);
+		skReadPixels(0,0,img.width,img.height,img);
+		skSetRenderTarget(old);
+		return img;
+	}
+
+	static function catalogPreview( args){
+		local refs=MapMCPAdapter.arrayArg(args["refs"],"refs");
+		if(!length(refs)||length(refs)>16) MapMCPAdapter.fail("refs must contain 1..16 entries");
+		local cell=Math.clamp(int(args["size"]??160),64,256);
+		local preview=BlockImagePreview(cell,cell,Vector3D(-30*Math.DTOR,30*Math.DTOR));
+		local images=[],manifest=[];
+		foreach(i,raw in refs){
+			local ref=MapMCPAdapter.tableArg(raw,"refs[%d]"%i),tex;
+			if(ref["kind"]=="freeBlock"){
+				local fref=MapMCPAdapter.freeRef(ref);
+				tex=preview.getFreeBlockImage(fref.fblk,int(ref["rotation"]??0));
+			}else
+			if(ref["kind"]=="block"){
+				local bref=MapMCPAdapter.blockRef(ref);
+				tex=preview.getBlockWorldImage(SelectBlock.renderBlockPreview(bref.packed));
+			}else
+			if(ref["kind"]=="asset"){
+				local aid=MapMCPAdapter.stringArg(ref["assetId"],"refs[%d].assetId"%i);
+				local asset=MapMCPAdapter.readAssetWorld(aid);
+				tex=preview.getBlockWorldImage(asset,int(ref["rotation"]??0));
+				ref=deepclone(ref); ref.bounds <- [asset.w,asset.h,asset.d];
+			}else{
+				MapMCPAdapter.fail("Preview supports block, freeBlock, and asset refs only");
+			}
+			images .. textureImage(tex);
+			manifest .. {index=i,ref=ref};
+		}
+		local columns=Math.min(4,length(images));
+		local rows=Math.iceil(float(length(images))/columns);
+		local sheet=RGBAImage(cell*columns,cell*rows,0);
+		foreach(i,img in images) sheet.draw(img,(i%columns)*cell,(i/columns)*cell);
+		return {manifest={cellSize=cell,columns=columns,rows=rows,items=manifest},image=sheet};
+	}
+
+	static function camera( editor, name, box, width, height){
+		local cd=SK3DCameraData();
+		local target=Vector3D(
+			(box.min[0]+box.max[0])*0.25,
+			(box.min[1]+box.max[1])*0.25,
+			(box.min[2]+box.max[2])*0.25
+		);
+		if(name=="game"){
+			cd.set(editor.canvas.camwork.getCameraData());
+			return cd;
+		}
+		local vw=(box.max[0]-box.min[0])*0.5;
+		local vh=(box.max[1]-box.min[1])*0.5;
+		local vd=(box.max[2]-box.min[2])*0.5;
+		local radius=Math.max(vw*0.5,Math.max(vh*0.5,vd*0.5),1.0);
+		local fovy=35.0;
+		cd.fovy=fovy;
+		cd.znear=0.1;
+		cd.zfar=1000.0;
+		local offsets={
+			front=[0,0.65,-1.0],
+			back=[0,0.65,1.0],
+			left=[-1.0,0.65,0],
+			right=[1.0,0.65,0],
+			threequarter=[0.75,0.65,-0.75],
+		};
+		if(name=="top"){
+			cd.fovy=0.0;
+			local aspect=float(width)/height;
+			cd.zoom=Math.max(vd,vw/aspect)*1.12;
+			cd.lookat(Vector3D(target.x,target.y+radius+40.0,target.z),target,Vector3D(0,0,1));
+			return cd;
+		}
+		local off=offsets[name];
+		if(!off) MapMCPAdapter.fail("Unsupported camera: %S" % name);
+		local dir=Vector3D(off[0],off[1],off[2]).normalize();
+		local distance=radius/Math.sin(fovy*0.5*Math.DTOR)*1.35;
+		cd.zoom=distance*2.0*Math.tan(fovy*0.5*Math.DTOR);
+		cd.lookat(target+dir.scale(distance),target,Vector3D(0,1,0));
+		return cd;
+	}
+
+	static function captureFrame( editor, cameraSpec, box, width, height, render){
+		local scene=SK3DScene(), renderer=SK3DRenderer(scene);
+		local settingid=render["settingId"]||"pbr_mapedit";
+		local env=::RenderSettings.getEnvironment(settingid);
+		if(!env) MapMCPAdapter.fail("Render setting not found: %S" % settingid,-32004);
+		renderer.setEnvironment(env);
+		renderer.mainpass.lightingpass.ssrwater = settingid!="pbr_mapedit";
+		if(render["sky"]!=false && editor.data && editor.data["bg"]){
+			renderer.bgpass=RPGStage.createBackground(editor.data.bg);
+		}else{
+			renderer.bgpass.setColor(int(render["background"]??0x202020ff));
+		}
+		if(render["sky"]!=false && editor.data && editor.data["weather"] && render["weather"]!="none"){
+			renderer.setWeather(editor.data.weather);
+		}
+		local bw3d=SK3DBlockWorld(editor.bw);
+		bw3d.generateAllMesh();
+		scene.addObject(bw3d);
+		scene.updateScene(16);
+		local name=cameraSpec["name"]||"game";
+		local cd=null,cam=renderer.camera,used=null;
+		local target=Vector3D(
+			(box.min[0]+box.max[0])*0.25,
+			(box.min[1]+box.max[1])*0.25,
+			(box.min[2]+box.max[2])*0.25
+		);
+		if(cameraSpec["lookAt"] || cameraSpec["offset"]){
+			local lookp=cameraSpec["lookAt"] ? MapMCPAdapter.ivec(cameraSpec["lookAt"],"camera.lookAt") : [
+				(box.min[0]+box.max[0])*0.5,
+				(box.min[1]+box.max[1])*0.5,
+				(box.min[2]+box.max[2])*0.5,
+			];
+			local look=Vector3D(lookp[0]*0.5,lookp[1]*0.5,lookp[2]*0.5);
+			local off=MapMCPAdapter.ivec(cameraSpec["offset"]||[0,24,-32],"camera.offset");
+			local eye=Vector3D(off[0]*0.5,off[1]*0.5,off[2]*0.5).add(look);
+			local fovy=numberArg(cameraSpec["fovy"]??35.0,"camera.fovy");
+			cam.perspective(fovy,float(width)/height,0.1,1000.0);
+			cam.lookat(eye,look,Vector3D(0,1,0));
+			cam.updatePlanes();
+			used={target=lookp,fovy=fovy,eye=[eye.x*2,eye.y*2,eye.z*2]};
+		}else
+		if(name=="top"){
+			local halfw=(box.max[0]-box.min[0])*0.25,halfd=(box.max[2]-box.min[2])*0.25;
+			local aspect=float(width)/height;
+			if(halfw/halfd>aspect) halfd=halfw/aspect;
+			else halfw=halfd*aspect;
+			cam.ortho(-halfw,halfw,-halfd,halfd,-300,300);
+			local eye=Vector3D(target.x,target.y+80.0,target.z);
+			cam.lookat(eye,target,Vector3D(0,0,1));
+			cam.updatePlanes();
+			used={target=[(box.min[0]+box.max[0])/2,(box.min[1]+box.max[1])/2,(box.min[2]+box.max[2])/2],
+				eye=[target.x*2,target.y*2+160,target.z*2],orthographic=true};
+		}else{
+			cd=camera(editor,name,box,width,height);
+			if(name=="game"){
+				cam.aspect=float(width)/height;
+				cd.toCamera(cam);
+				used={target=[cd.to.x*2,cd.to.y*2,cd.to.z*2],fovy=cd.fovy,viewport=cd.zoom};
+			}else{
+				local radius=Math.max((box.max[0]-box.min[0])*0.25,
+					Math.max((box.max[1]-box.min[1])*0.25,(box.max[2]-box.min[2])*0.25),1.0);
+				local offsets={front=[0,0.65,-1],back=[0,0.65,1],left=[-1,0.65,0],
+					right=[1,0.65,0],threequarter=[0.75,0.65,-0.75]};
+				local off=offsets[name];
+				if(!off) MapMCPAdapter.fail("Unsupported camera: %S" % name);
+				local eye=Vector3D(off[0],off[1],off[2]).normalize().scale(radius*1.9).add(target);
+				cam.perspective(35.0,float(width)/height,0.1,1000.0);
+				cam.lookat(eye,target,Vector3D(0,1,0));
+				cam.updatePlanes();
+				used={target=[target.x*2,target.y*2,target.z*2],eye=[eye.x*2,eye.y*2,eye.z*2],fovy=35.0};
+			}
+		}
+		local tex=Texture(); tex.create(width,height,SK_RGBA8,1);
+		local old=skSetRenderTarget(tex);
+		renderer.render((0,0,width,height));
+		local img=RGBAImage(width,height);
+		skReadPixels(0,0,width,height,img);
+		skSetRenderTarget(old);
+		bw3d.kill();
+		return {image=img,name=name,camera=used};
+	}
+
+	static function numberArg( value, field){
+		return MapMCPAdapter.numberArg(value,field);
+	}
+
+	static function capture( args){
+		local editor=MapMCPAdapter.resolveEditor(args);
+		MapMCPAdapter.expectedRevision(args,editor);
+		local width=Math.clamp(int(args["width"]??640),64,1280);
+		local height=Math.clamp(int(args["height"]??360),64,720);
+		local cameras=args["cameras"];
+		if(!cameras) cameras=[{name="game"}];
+		cameras=MapMCPAdapter.arrayArg(cameras,"cameras");
+		if(!length(cameras)||length(cameras)>6) MapMCPAdapter.fail("cameras must contain 1..6 entries",-32003);
+		if(width*height*4*length(cameras)>6000000) MapMCPAdapter.fail("Requested capture is too large for the MCP message",-32003);
+		local box=args["box"] ? MapMCPAdapter.bounds(args["box"],"box",editor) :
+			{min=[0,0,0],max=[editor.bw.w,editor.bw.h,editor.bw.d]};
+		local render=MapMCPAdapter.tableArg(args["render"]||{},"render"),images=[],manifest=[];
+		foreach(i,spec in cameras){
+			spec=MapMCPAdapter.tableArg(spec,"cameras[%d]"%i);
+			local ret=captureFrame(editor,spec,box,width,height,render);
+			images .. ret.image;
+			manifest .. {index=i,name=ret.name,camera=ret.camera};
+		}
+		return {
+			manifest={
+				mapId=editor.mapid,revision=MapMCPAdapter.revision(editor),
+				width=width,height=height,views=manifest,
+				render={settingId=render["settingId"]||"pbr_mapedit",sky=render["sky"]!=false},
+			},
+			images=images,
+		};
+	}
+}

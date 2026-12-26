@@ -148,7 +148,7 @@ class RPGStage
 			bw.placeDynamicAssetAll( a);
 		}
 		//	プレイヤー配置
-		changePlayer3D( stat.statmap.playermodel);	//	mmm??
+		updatePlayer3D();
 		setPlayerPosition( stat.player.pos);
 		//	イベント配置
 		events = [];
@@ -374,8 +374,14 @@ class RPGStage
 
 	//	イベントのIDからEventRunnerを取得する。
 	function getEvent( evid){
-		foreach( e in events){
-			if( e.evid == evid) return e;
+		if( typeof( evid) == SS_INTEGER){
+			foreach( e in events){
+				if( e.evid == evid) return e;
+			}
+		}else{
+			foreach( e in events){
+				if( e.data["name"] == evid) return e;
+			}
 		}
 	}
 
@@ -422,6 +428,14 @@ class RPGStage
 	/////////////////////////////////////////////////////////////////////////
 	//	更新処理
 
+	//	プレイヤー3Dオブジェクト、操作モードなどを更新する。
+	function updatePlayer3D(){
+		changePlayer3D( stat.statmap["player3d"]);
+		changePlayerAction( stat.statmap["playeraction"]);
+		local b = stat.statmap["playervisible"] ?? true;
+		setPlayerVisible( b);
+	}
+
 	//	プレイヤーの表示・非表示を設定する。
 	function setPlayerVisible( b){
 		player3d.setVisible( b);
@@ -430,19 +444,33 @@ class RPGStage
 	//	操作キャラの表示を切り替える。位置等は元のもの。
 	//	dbのプレイヤーIDを指定する。未指定の場合は先頭の生きているキャラを表示する。
 	//	
-	function changePlayer3D( dataid){
+	function changePlayer3D( mdlid){
 		local old = player3d;
-		local pc = choosePlayer3D( dataid);
-		if( pc == old["rpgobj"]) return;	//	同じキャラなら何もしない
-		//
+		// local pc = choosePlayer3D( dataid);
+		// if( pc == old["rpgobj"]) return;	//	同じキャラなら何もしない
+		local pc = rpgstat.members.find( @( v) v && !v.isDead()) ?? rpgstat.members.find( @( v) v);
+		local synccharavox = false;
+		if( !mdlid){
+			mdlid = pc.data["mdlid"];	//	optionで切り替えられると良し
+			synccharavox = true;
+		}
+		if( mdlid == old["ref"]){	//	船とかと同じモデルならpcを差し替えるだけで済む
+			old.rpgobj = pc;
+			return;
+		}
 		local vis = stat.statmap["playervisible"] ?? true;
-		old?.kill();
+		if( old){
+			old.kill();
+			// old.scn.removeObject( old);	//	直ちに消す。	// old?.kill();
+		}
 		local action = old["mainaction"];
-		player3d = RPG3DObject.create3DObject( pc.data);
+		player3d = RPG3DObject.create3DObject( {mdlid=mdlid});
 		player3d.rpgobj = pc;
-		player3d.mainaction = action || PlayerMoveAction();
+		if( "synccharavox" in player3d) player3d.synccharavox = synccharavox;
+		player3d.mainaction = action || PlayerMoveAction( this);
 		player3d.mainaction.setPlayer3D( player3d);
-		player3d.setVisible( vis);
+		// player3d.setVisible( vis);
+		player3d.ref = mdlid;
 		scn.addObject( player3d);
 		//	
 		if( !searchpop){
@@ -455,7 +483,9 @@ class RPGStage
 		}
 		if( old){	//	元のプレイヤーの位置を引き継ぐ。エフェクトとかアクション状態などは引き継がない。
 			player3d.pos( old.pos);
+			player3d.prevpos( old.prevpos);
 			player3d.setDir( old.dir);
+			player3d.updateMatrix();
 		}
 		//	シルエット
 		local sil3d = SK3DBehindSilhouette( view3d.renderer);
@@ -463,17 +493,12 @@ class RPGStage
 		player3d.addChild( sil3d);
 	}
 
-	function choosePlayer3D( dataid){
-		local pc = rpgstat.members.find( @( v) v && !v.isDead());
-		if( dataid){
-			pc ??= rpgstat.playermap[dataid];
-		}
-		if( !pc){
-			pc ??= rpgstat.members.find( @( v) v);
-		}
-		return pc;
+	//	プレイヤーのアクションモードを切り替える。
+	//	デフォルトは"human"。"ship","airship"などがある。
+	function changePlayerAction( mode){
+		player3d.mainaction.changeMode( mode);
 	}
-
+	
 	//	ブロック座標系の位置をプレイヤーにセットする。
 	function setPlayerPosition( pp){
 		if( pp[1]==null){ //	Y未指定の場合はXZから一番下の隙間を接地位置とする。
@@ -622,7 +647,7 @@ class RPGStage
 					::rpgvar.ENCOUNTER = 0.0;
 					raiseEncounter();
 				}
-				changePlayer3D( stat.statmap.playermodel);	//	死んだりして表示交代の場合あり
+				updatePlayer3D();
 			}
 		}
 	}
@@ -667,12 +692,15 @@ class RPGStage
 				local ev = ev3d["event"];
 				if( !ev["page"]) continue;
 				local trg = fget( ev.page, "trigger", ev.page, ev.data);
-				if( trg==1+l && ev.eventTriggerable() && reachTest( player3d, ev3d)){	//	2=接触, 3=1m    2の時はisolationTestはいらんかな
+				if( trg==1+l && ev.eventTriggerable() && (reachTest( player3d, ev3d))){	//	1=接触, 2=1m    1の時はisolationTestはいらんかな
 					newdst = ev3d; goto DONE;
 				}
 			}
 		}
 	DONE:
+		if( !player3d.mainaction.isSearchable()){
+			newdst = null;
+		}
 		//	インタラクション対象が変化した。ここから100msほどはチェックしない
 		if( newdst != searchdst){
 			searchdst = newdst;
@@ -682,7 +710,6 @@ class RPGStage
 				searchpop.setValue( "lbl", rt);
 			}
 		}
-
 		local b = !!searchdst && !mainevent;
 		if( !searchpop.isFuncRunning( "actionfunc") && b != searchshown){
 			searchpop.action( b?"show":"hide");
@@ -700,6 +727,7 @@ class RPGStage
 		for( local l = 0;l < 4;l ++){
 			local b3res = b3world.rayTest( 1, ap, bp, -1, G_CHARA|G_EVENT|G_OBJECT|G_STAGE, b3res);	//	
 			if( !b3res.len() || b3res.bodyb==b.b3body) return true;	//	届いた
+			if( (b3res.partidb&255) >= 252) return true;	//	水、穴のフィンはreachを遮らない
 			ap.y -= day; bp.y -= dby;
 		}
 		return false;

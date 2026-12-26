@@ -38,7 +38,7 @@ class KillTimerModifier extends SK3DModifier
 	}
 
 	function interrupt( o){
-		o.alive = false;
+		// o.alive = false;
 	}
 }
 

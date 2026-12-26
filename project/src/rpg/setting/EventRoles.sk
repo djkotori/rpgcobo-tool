@@ -48,15 +48,6 @@ local moveactionprop = {
 	refresh = 1
 }
 
-//	ポップ表示
-local popprop = {
-	pid = "pop"
-	lbl = "ポップ表示"
-	icon = ""
-	type = LIST
-	list = @(){ return ::RPGSystem.moveaction._list; }
-}
-
 //	トリガー
 local triggerprop = {
 	pid = "trigger"
@@ -579,7 +570,6 @@ RPGSystem.eventrole .. {
 	]
 }
 
-
 //	ショップ店員
 //	
 RPGSystem.eventrole .. {
@@ -729,7 +719,78 @@ RPGSystem.eventrole .. {
 	]
 }
 
+local vehiclelist = [
+	{ lbl="$T.actionmode_ship", val="ship" }
+	{ lbl="$T.actionmode_airship", val="airship" }
+	// { lbl="$T.actionmode_horse", val="horse" }
+];
 
+
+//	乗り物ロール
+//	インタラクトすることで乗り物になり、アクションモードが変化する。
+//	
+RPGSystem.eventrole .. {
+	menutype = "event"
+	key = "vehicle"
+	name = "$T.lbl_vehicle"
+	icon = "\ue531"
+	editmanuaction = true
+	
+	props = @( cmd)[
+		nameprop,
+		mdlprop,
+		{ pid="mode", lbl="$T.lbl_actionmode", type=LIST, list=vehiclelist, defval="ship" },
+		// { pid = "movespd", lbl = "$T.lbl_movespd", type=SCALAR, range=(0,7), q=10, ui="bar", defval=3 },
+		{ pid = "savepos", lbl="$T.lbl_savepos", type=BOOL, defval=false },
+		reqs0prop,		//	スポーン条件。
+	]
+
+	defdata = @(){
+		local mdlid = "CV000";
+		for( local l = 0;l < 1000;l ++){
+			local id = "CV%03d" % l;
+			local cv = ::conf._resource.chara_vox[id];
+			if( cv && (cv["tags"]&32)){ mdlid = id; break; }
+		}
+		return {
+			mdlid = mdlid,
+			spawndist = 1,
+			reqs0 = null,
+			savepos = false,
+		};
+	}
+	
+	defpage = [
+		{	//	※乗車中は調べるテキストが出ないようにしないと
+			trigger = 1		//	trigger = rpgvar["RIDEON"] ? 0 : 1
+			searchtext = "$T.btn_ride"
+			wvarmap = { W="mdlid", X="mode", Y="data" }	//	変数をdataにマップ
+			colide = false,
+			cmdblock = [
+				{ cmd="cmd_compute", lvar="A", op="=", rvar=true }
+				{
+					"cmd":"cmd_move",
+					"dirbase":3,
+					"movespd":5.0,
+					"movetype":"jump",
+					"playani":true,
+					"pos":[0.0,1.5],
+					"wait":true,
+					"who":1
+				},
+				{"cmd":"cmd_script","code":"rpgstage.stat.statmap.vehiclename <- Y.name; rpgstage.player3d.setPosition( rp3d.getPosition());\n","desc":"SCRIPT"}
+				{ cmd="cmd_stageset", pid="player3d", val=null, _var={"val":"W"}, },
+				{ cmd="cmd_stageset", pid="playeraction", val=null, _var={"val":"X"}, },
+			]
+		},
+		{
+			trigger = 0,
+			reqs = { lvar="A", op="==", rvar=true},
+			moveaction = "hide"
+			colide = false,
+		}
+	]
+};
 
 
 ::lightflickerlist <- [
@@ -771,7 +832,7 @@ RPGSystem.eventrole .. {
 			wvarmap = { W="data" }	//	dataはdata自身。
 			pararun = true,
 			cmdblock = [
-				{ cmd="cmd_light", op=0, fadetime=0, _var={lcol="\tW.lcol",lr="\tW.lr",lhpb="\tW.lhpb",lspot="\tW.lspot",flicker="\tW.flicker"}, }
+				{ cmd="cmd_light", op=0, fadetime=0, _var={lcol="\tW.lcol",lr="\tW.lr",lhpb="\tW.lhpb",lspot="\tW.lspot",flicker="\tW.flicker"} }
 			]
 		},
 	]
@@ -824,6 +885,7 @@ RPGSystem.eventrole .. {
 			defval = "$T.attack",
 		}
 		{ pid="pararun", lbl="$T.lbl_pararun", type=BOOL}
+		{ pid="colide", lbl="$T.lbl_colide", type=BOOL, get=@( prop, data) data[prop.pid] ?? true, }
 		reqsprop,
 	]
 	
@@ -832,7 +894,7 @@ RPGSystem.eventrole .. {
 		mdlid="CV000",
 		spawndist = 1,
 		page = [
-			{ memo="", moveaction="stop", movespd=4, standani={id="stand"}, trigger=1, pararun=false, reqs=null, cmdblock = [], }
+			{ memo="", moveaction="stop", movespd=4, standani={id="stand"}, trigger=1, pararun=false, colide=true, reqs=null, cmdblock = [], }
 		]
 	}
 }

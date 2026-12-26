@@ -207,6 +207,17 @@ snd( atksnd);
 shoot( {id=ammofx,time=ammotime, dst=dst3d, dis=true});
 wait( ammotime);
 `,
+////////// 全体発射攻撃 /////////// 初撃のみ発射モーション
+atk_shootall =
+`if( idx_dst) return;
+for( local l = 0;l < 2;l ++){
+	anime( atkani);
+	wait( 150);
+	efx( atkefx);
+	snd( atksnd);
+	for( local j = 0; j < 4; j ++) shoot( {id=ammofx,time=ammotime, dst=grp3d, dis=true, spread={h=rnd(-1.0, 1.0), len=rnd(1.0, 1.4)}});
+}
+`,
 //	ヒットスクリプト
 ////////// 通常ヒット /////////// 
 hit_normal = 
@@ -251,7 +262,7 @@ local customscp = {
 	//	プロパティ : ブリンクエフェクト
 	{
 		id = "use_normal",
-		lbl = "ノーマル発動",
+		lbl = "$T.use_normal",
 		props = [
 			{ pid="eefx", lbl="($T.lbl_enemy)$T.lbl_effect", type=RESID, restype="efx", },
 			scpheadprop,
@@ -265,7 +276,7 @@ local customscp = {
 	//	プロパティ : 魔法アニメ、エフェクトの指定
 	{
 		id="use_charge",
-		lbl = "魔法発動"
+		lbl = "$T.use_charge"
 		props = [
 			{ pid="useani", lbl="$T.lbl_anime", type=ANIME_POPUP, nullable=true, },
 			{ pid="useefx", lbl="$T.lbl_effect", type=RESID, restype="efx", nullable=true, },
@@ -281,7 +292,7 @@ local customscp = {
 	//	プロパティ : 魔法アニメ、エフェクトの指定
 	{
 		id="use_darkcharge",
-		lbl = "暗転魔法発動"
+		lbl = "$T.use_darkcharge"
 		props = [
 			{ pid="useani", lbl="$T.lbl_anime", type=ANIME_POPUP, nullable=true, },
 			{ pid="useefx", lbl="$T.lbl_effect", type=RESID, restype="efx", nullable=true, },
@@ -306,12 +317,12 @@ local customscp = {
 	//	プロパティ : 振りアニメ、振りエフェクト
 	{
 		id="atk_normal",
-		lbl = "ノーマル攻撃",
+		lbl = "$T.atk_normal",
 		props = [
 			{ pid="atkani", lbl="$T.lbl_anime", type=ANIME_POPUP, nullable=true, },
 			{ pid="atkefx", lbl="$T.lbl_effect", type=RESID, restype="efx", nullable=true, },
 			{ pid="atksnd", lbl="$T.lbl_sound", type=RESID, restype="snd", nullable=true, },
-			{ pid="atkdelay", lbl="アニメ遅延", type=SCALAR, range=(0,1000), ui="bar", barrange=(0,1000,10), },
+			{ pid="atkdelay", lbl="$T.lbl_atkdelay", type=SCALAR, range=(0,1000), ui="bar", barrange=(0,1000,10), },
 			scpheadprop,
 			scpprop,
 		],
@@ -324,13 +335,31 @@ local customscp = {
 	//	プロパティ : 打ちアニメ、打ちエフェクト、矢エフェクト
 	{
 		id="atk_shoot",
-		lbl = "発射攻撃",
+		lbl = "$T.atk_shoot",
 		props = [
 			{ pid="atkani", lbl="$T.lbl_anime", type=ANIME_POPUP, },
 			{ pid="atkefx", lbl="$T.lbl_effect", type=RESID, restype="efx", nullable=true, },
 			{ pid="atksnd", lbl="$T.lbl_sound", type=RESID, restype="snd", nullable=true, },
 			{ pid="ammofx", lbl="$T.lbl_ammo", type=RESID, restype="efx", nullable=true, },
-			{ pid="ammotime", lbl="飛行時間", type=SCALAR, range=(1,9999), }
+			{ pid="ammotime", lbl="$T.lbl_ammotime", type=SCALAR, range=(1,9999), }
+			scpheadprop,
+			scpprop,
+		],
+		defval = { atkani=null, atkefx=null, atksnd=null, ammofx=null, ammotime=100, scp=null, }
+	},
+	//	弓全体発射スクリプト。一連のアニメと矢が相手に向かっていくまで。飛んでく系魔法も。
+	//	プレイヤー : 打ちアニメ＋エフェクト、矢が飛ぶ
+	//	エネミー : 矢は飛ぶ
+	//	プロパティ : 打ちアニメ、打ちエフェクト、矢エフェクト
+	{
+		id="atk_shootall",
+		lbl = "$T.atk_shootall",
+		props = [
+			{ pid="atkani", lbl="$T.lbl_anime", type=ANIME_POPUP, },
+			{ pid="atkefx", lbl="$T.lbl_effect", type=RESID, restype="efx", nullable=true, },
+			{ pid="atksnd", lbl="$T.lbl_sound", type=RESID, restype="snd", nullable=true, },
+			{ pid="ammofx", lbl="$T.lbl_ammo", type=RESID, restype="efx", nullable=true, },
+			{ pid="ammotime", lbl="$T.lbl_ammotime", type=SCALAR, range=(1,9999), }
 			scpheadprop,
 			scpprop,
 		],
@@ -347,12 +376,12 @@ local customscp = {
 	//	ミスの時、シールドの時等はani, sndidが入れ替わる。また、エフェクトのオーバーレイが非表示。
 	{
 		id="hit_normal",
-		lbl = "ノーマルヒット",
+		lbl = "$T.hit_normal",
 		props = [
 			{ pid="hitani", lbl="$T.lbl_anime", type=ANIME_POPUP, nullable=true, },
 			{ pid="hitefx", lbl="$T.lbl_effect", type=RESID, restype="efx", nullable=true, },
 			{ pid="hitsnd", lbl="$T.lbl_sound", type=RESID, restype=["snd"], nullable=true, },
-			{ pid="hitdelay", lbl="アニメ遅延", type=SCALAR, range=(0,1000), ui="bar", barrange=(0,1000,10), },
+			{ pid="hitdelay", lbl="$T.lbl_atkdelay", type=SCALAR, range=(0,1000), ui="bar", barrange=(0,1000,10), },
 			scpheadprop,
 			scpprop,
 		],
@@ -368,7 +397,7 @@ local customscp = {
 	nonescp,
 	{
 		id = "end_dark",
-		lbl = "暗転終了",
+		lbl = "$T.end_dark",
 		props = [
 		],
 		defval = {}

@@ -553,31 +553,27 @@ RPGMain.btnhelpmap["stage_map"] <- [ [BTN_A,"$T.btn_search"], [BTN_B,"$T.btn_jum
 	switch( showmaptype){
 	case 1:
 	{	//	Yボタンでマップ表示。
-		local _processControl = PlayerMoveAction.processControl;
-		function PlayerMoveAction::processControl( st, dt){
-			local cid = st.cid, v = st.val;
-			switch( cid){
-			case CTRL_ETC:
-				if( v && landed){
-					local sm = ::rpgstage.stat.statmap["showmap"];
-					if( !sm["bigmap"] || !::rpgstage.stat.statmap["menuopenable"]){	//	メニュー開閉不能。マップも開けない
-						::playSound( "SE002"); break;
-					}
-					rpgstage.mainevent = #{evid="map"};	
-					rpgstage.setTimeScale( 0.0);
-					ctr.setActive( false);
-					newthread().start( @(){	//	このスレッドはブロック不能なので新しいスレッドでメニューを開く。
-						::playSound( "SE005");
-						bluron();
-						RPGMain.showUI( { key="ext_bigmap"});		//	このメソッドはメニューを閉じるまでブロックする。
-						rpgstage.mainevent = null;
-						rpgstage.setTimeScale( 1.0);
-						bluroff();
-					}, this);
+		local _openMenu = PlayerMoveAction.openMenu;
+		function PlayerMoveAction::openMenu( btn){
+			if( btn == CTRL_ETC){
+				local sm = ::rpgstage.stat.statmap["showmap"];
+				if( !sm["bigmap"] || !::rpgstage.stat.statmap["menuopenable"]){	//	メニュー開閉不能。マップも開けない
+					::playSound( "SE002"); return false;
 				}
-				return;
+				rpgstage.mainevent = #{evid="map"};	
+				rpgstage.setTimeScale( 0.0);
+				ctr.setActive( false);
+				newthread().start( @(){	//	このスレッドはブロック不能なので新しいスレッドでメニューを開く。
+					::playSound( "SE005");
+					bluron();
+					RPGMain.showUI( { key="ext_bigmap"});		//	このメソッドはメニューを閉じるまでブロックする。
+					rpgstage.mainevent = null;
+					rpgstage.setTimeScale( 1.0);
+					bluroff();
+				}, this);
+				return true;
 			}
-			_processControl( st, dt);
+			return _openMenu( btn);
 		}
 		break;
 	}

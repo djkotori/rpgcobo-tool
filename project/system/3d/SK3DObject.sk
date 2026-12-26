@@ -456,6 +456,9 @@ class SK3DObject extends SK3DRenderNode
 			addModifier( KillTimerModifier( dt));
 		}else{
 			alive = false;
+			if( b3body && scn["b3world"]){
+				scn.b3world.removeBody( b3body);
+			}
 		}
 	}
 
@@ -569,8 +572,8 @@ class SK3DObject extends SK3DRenderNode
 		if( ptc){
 			if( ptc.update( dt)){
 				animating = true;
-				(gbnd << (bnd<<ptc.gbnd));
-				// printf( "g? %S %S %S %S %S %S\n", gbnd.x,gbnd.y,gbnd.z,gbnd.r,gbnd.s,gbnd.t);
+				(gbnd << (ptc.gbnd));
+				(bnd << gbnd).transform( gmat.invert34( m_1));	//	muda...
 			}else{
 				if( autokill){
 					ptc = null;

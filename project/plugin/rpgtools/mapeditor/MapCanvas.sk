@@ -54,8 +54,8 @@ class MapCanvas extends CanvasBehavior
 	constructor( e){
 		super( e.findChild( "3D"), e.findChild( "head"));
 		editor = e;
-		camwork.znear = 0.1;
-		camwork.zfar = 300.0;
+		camwork.znear = 0.5;
+		camwork.zfar = 1000.0;
 		local rsetid = "pbr_mapedit";	//	pbr
 		view.setUpdateFunc( updateMapCanvasFunc.bindenv( this));
 		

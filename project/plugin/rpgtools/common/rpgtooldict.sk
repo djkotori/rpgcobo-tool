@@ -340,6 +340,7 @@
 	"charavox_enemy"					: {"ja":"エネミーキャラ", "en":"Enemy Chara"}
 	"charavox_box"						: {"ja":"ボックス", "en":"Box"}
 	"charavox_animal"					: {"ja":"動物キャラ", "en":"Animal Chara"}
+	"charavox_vehicle"					: {"ja":"乗り物キャラ", "en":"Vehicle Chara"}
 
 	//	マップアセットタグ（建物専用）
 	"assettag0"							: {"ja":"民家", "en":"House"}
@@ -420,6 +421,11 @@
 	"equipvox_item_R"					: {"ja":"右手装備", "en":"Right Hand"}
 	"equipvox_item_L"					: {"ja":"左手装備", "en":"Left Hand"}
 
+	//	アクションモード
+	"actionmode_ship"					: {"ja":"船", "en":"Ship"}
+	"actionmode_airship"				: {"ja":"飛行船", "en":"Airship"}
+	"actionmode_horse"					: {"ja":"馬", "en":"Horse"}
+	
 	
 	//	イベントコマンド
 	"cmd_category0"						: {"ja":"一般処理", "en":"General commands"}
@@ -635,6 +641,19 @@
 		"en":"Define the tribes. By setting them on characters or monsters, you can manage effects and resistances against specific tribes."
 	}
 
+	//	スキルアクション
+
+	"use_normal"						: {"ja":"通常発動", "en":"Normal Use"},
+	"use_charge"						: {"ja":"魔法発動", "en":"Magic Use"},
+	"use_darkcharge"					: {"ja":"暗転魔法発動", "en":"Magic Use(Darken)"},
+
+	"atk_normal"						: {"ja":"通常攻撃", "en":"Normal Attack"},
+	"atk_shoot"							: {"ja":"射撃攻撃", "en":"Shoot Attack"},
+	"atk_shootall"						: {"ja":"全体射撃攻撃", "en":"Shoot All Attack"},
+
+	"hit_normal"						: {"ja":"通常ヒット", "en":"Normal Hit"},
+
+	"end_dark"							: {"ja":"暗転終了", "en":"Dark End"},
 
 	/////////////////////////////////////////////////////////////////////////////////////////////
 	//	変数
@@ -657,6 +676,7 @@
 	"svar_curportal"					: {"ja":"現在ポータル", "en":"Current Portal"}
 	"svar_retportal"					: {"ja":"戻り先ポータル", "en":"Return Portal"}
 	"svar_exitmap"						: {"ja":"出口マップ", "en":"Exit Map"}
+	"svar_rideon"						: {"ja":"乗車中", "en":"Ride On"}
 
 	//	フォーマット
 	"format_own"						: {"ja":"%S の所持", "en":"%S's num"}
@@ -865,6 +885,8 @@
 	"lbl_dietype"						: {"ja":"死亡演出", "en":"Death Animation"}
 	"lbl_boss"							: {"ja":"ボス", "en":"Boss"}
 	"lbl_actionid"						: {"ja":"アクションID", "en":"Action ID"}
+	"lbl_atkdelay"						: {"ja":"アニメ遅延", "en":"Animation Delay"}
+	"lbl_ammotime"						: {"ja":"飛行時間", "en":"Flight Time"}
 
 	"lbl_map"							: {"ja":"マップ", "en":"Map"}
 	"lbl_portal"						: {"ja":"ポータル", "en":"Portal"}
@@ -1214,6 +1236,7 @@
 	"lbl_pagememo"						: {"ja":"ページのメモ", "en":"Page Memo"}
 	"lbl_searchtext"					: {"ja":"調べるテキスト", "en":"Search Text"}
 	"lbl_pararun"						: {"ja":"並列実行", "en":"Parallel Run"}
+	"lbl_colide"						: {"ja":"衝突判定", "en":"Colide"}
 	"lbl_link_var"						: {"ja":"変数とリンク", "en":"Link to Variable"}
 	"lbl_unlink_var"					: {"ja":"変数のリンクを解除", "en":"Unlink to Variable"}
 	"lbl_dontlink_var"					: {"ja":"変数にリンクしない", "en":"Do not link to Variable"}
@@ -1242,9 +1265,11 @@
 	"lbl_runmode2"						: {"ja":"自動実行(並列)", "en":"Auto Exec(Parallel)"}
 
 	//	イベントプロパティ
+	"lbl_actionmode"					: {"ja":"アクションモード", "en":"Action Mode"}
 	"lbl_moveaction"					: {"ja":"移動アクション", "en":"Move Action"}
 	"lbl_movespd"						: {"ja":"移動速度", "en":"Move Speed"}
 	"lbl_movefreq"						: {"ja":"移動頻度", "en":"Move Frequency"}
+	"lbl_savepos"						: {"ja":"位置を保存", "en":"Save Position"}
 	"lbl_playani"						: {"ja":"アニメを再生", "en":"Play Anime"}
 	"lbl_ui"							: {"ja":"UI", "en":"UI"}
 	"lbl_who"							: {"ja":"誰が", "en":"Who"}
@@ -1285,6 +1310,7 @@
 	"lbl_hotelclerk"					: {"ja":"宿屋店員", "en":"Hotel Clerk"}
 	"lbl_doctor"						: {"ja":"医者", "en":"Doctor"}
 	"lbl_movobj"						: {"ja":"動く地形", "en":"Moving Terrain"}
+	"lbl_vehicle"						: {"ja":"乗り物", "en":"Vehicle"}
 	"lbl_storeid"						: {"ja":"ストアID", "en":"Store-ID"}
 	
 	/////////////////////////////////////////////////////////////////////////////////////////////

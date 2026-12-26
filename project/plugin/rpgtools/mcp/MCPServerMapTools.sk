@@ -1,0 +1,258 @@
+local mcptools = ::MCPServer.MCPServerTools;
+
+local targetdesc =
+`Map target object. Use {"kind":"active"} for the active editor, {"kind":"map","mapId":"M123"} for an open map, or {"kind":"asset","assetId":"MA123"} for an open map asset.`;
+local boxdesc = `Half-open voxel range {"min":[x,y,z],"max":[x,y,z]}. max is excluded.`;
+local blockdesc = `Block reference such as {"kind":"block","typeId":2,"variantId":7,"rotation":0} or {"kind":"air"}.`;
+
+mcptools .. {
+	name="rpgcobo_editor_map_get_generation_guide",
+	desc="Returns the canonical RPG-Cobo map generation guide. Call this before creating a map or making substantive terrain, road, vegetation, ruin, stair, or window edits.",
+	argdef={},
+	func=@(args){
+		local path="docs/doc-ai/mcp-mapedit-generation-guide.md",file=FileRef(path);
+		if(!file.exists()) throw Exception("Generation guide not found: %S" % path,-32004);
+		return {content=[
+			{type="text",text=encodeJSON({
+				path=path,
+				scope="Mandatory shared guidance for AI map generation",
+				checklist=[
+					"inspect context, source image, existing map, height map, and materials",
+					"distinguish bright walkable routes from darker dense off-road areas",
+					"use 4-5 gradual vegetation regions and denser map-edge forest",
+					"build road stairs and entry stairs rather than jump-only ledges",
+					"provide cliff erosion, strata, ledges, cracks, and natural variation",
+					"place windows over solid backing walls and apply push exactly once",
+					"extend cropped reference composition by about 20% when requested",
+					"iterate with dryRun, capture, evaluate, validation, and undo",
+				],
+			},true)},
+			{type="text",text=file.load().asText()},
+		]};
+	},
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_open",
+	desc="Opens a map or map asset in the native map editor and returns its context.",
+	argdef={ target={type="object",desc=targetdesc,required=true} },
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.open(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_get_context",
+	desc="Returns active map size, revision, selection, camera, dirty state, and MCP limits.",
+	argdef={ target={type="object",desc=targetdesc} },
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.context(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_query",
+	desc="Reads a bounded map region as summary, RLE runs, or explicit cells. Free blocks are always returned.",
+	argdef={
+		target={type="object",desc=targetdesc},
+		box={type="object",desc=boxdesc},
+		detail={type="string",desc="summary, rle, or cells","default"="summary"},
+	},
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.query(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_catalog",
+	desc="Lists valid block, freeBlock, and map asset references with engine-derived dimensions and placement data.",
+	argdef={
+		kind={type="string",desc="all, block, freeBlock, or asset","default"="all"},
+		query={type="string",desc="Case-insensitive name, ID, or type/variant query"},
+		limit={type="number",desc="Maximum results (1-500)","default"=100},
+	},
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.catalog(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_catalog_refresh",
+	desc="Rebuilds engine-derived block metadata and preserves compatible AI annotations in work/ai/map-catalog.json.",
+	argdef={},
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.catalogRefresh(),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_catalog_annotate",
+	desc="Adds AI-derived tags, usage, or notes to one catalog entry without changing engine-derived fields.",
+	argdef={
+		ref={type="object",desc="Catalog ref with kind and IDs or assetId",required=true},
+		annotations={type="object",desc="tags, usage, notes, and localized names",required=true},
+	},
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.catalogAnnotate(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_catalog_preview",
+	desc="Renders a contact sheet for block, freeBlock, and map asset references so AI can select visually similar resources.",
+	argdef={
+		refs={type="array",items={type="object"},desc="1..16 block, freeBlock, or map asset references",required=true},
+		size={type="number",desc="Cell size (64-256)","default"=160},
+	},
+	func=@(args){
+		local result=MapMCPRender.catalogPreview(args),bb=result.image.encodePNG();bb.pos=0;
+		return {content=[
+			{type="text",text=encodeJSON(result.manifest,true)},
+			{type="image",mimeType="image/png",data=encodeBASE64(bb)},
+		]};
+	},
+}
+
+local editdesc =
+`Atomic map edit. Call rpgcobo_editor_map_get_generation_guide before substantive map generation. operations supports fill, clear, set, replace, placeFreeBlock, updateFreeBlock, deleteFreeBlock, copyRegion, moveRegion, placeAsset, and resize. block refs use {"kind":"block","typeId":2,"variantId":7} or {"kind":"freeBlock","typeId":30,"variantId":3,"size":[2,8,2]}. replace uses {"op":"replace","box":...,"kind":"block","from":ref,"to":ref}; omitted from matches all non-air blocks/free blocks. placeFreeBlock position is a wall anchor and applies map_vox push; updateFreeBlock position is an engine position unless applyPush is true. expectedRevision is required for applied edits.`;
+
+mcptools .. {
+	name="rpgcobo_editor_map_edit",
+	desc=editdesc,
+	argdef={
+		target={type="object",desc=targetdesc},
+		expectedRevision={type="number",desc="Revision returned by get_context; prevents stale edits"},
+		label={type="string",desc="Human-readable description of the edit"},
+		dryRun={type="boolean",desc="Validate and report the edit without applying it","default"=false},
+		operations={type="array",items={type="object"},desc=editdesc,required=true},
+	},
+	func=@(args){
+		if(!args["dryRun"] && args["expectedRevision"]==null){
+			throw Exception("expectedRevision is required for applied edits",-32602);
+		}
+		return {content=[{type="text",text=encodeJSON(MapMCPAdapter.edit(args),true)}]};
+	},
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_history",
+	desc="Undo or redo one map editor operation.",
+	argdef={
+		target={type="object",desc=targetdesc},
+		action={type="string",desc="undo or redo",required=true},
+		expectedRevision={type="number",desc="Expected active map revision",required=true},
+	},
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.history(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_select",
+	desc="Gets, sets, or clears the visible 3D selection range without changing map data.",
+	argdef={
+		target={type="object",desc=targetdesc},
+		box={type="object",desc=boxdesc},
+		mode={type="number",desc="0 selects by XZ footprint, 1 selects a 3D box","default"=1},
+		clear={type="boolean",desc="Clear the selection","default"=false},
+	},
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.select(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_capture",
+	desc="Renders up to six map views. Camera names are game, front, back, left, right, top, and threequarter.",
+	argdef={
+		target={type="object",desc=targetdesc},
+		expectedRevision={type="number",desc="Revision to verify before capture"},
+		box={type="object",desc=boxdesc},
+		cameras={type="array",items={type="object"},desc="Camera objects with name game/front/back/left/right/top/threequarter, or lookAt/offset"},
+		width={type="number",desc="Image width (64-1280)","default"=640},
+		height={type="number",desc="Image height (64-720)","default"=360},
+		render={type="object",desc="Optional settingId, sky, weather, and background settings"},
+	},
+	func=@(args){
+		local result=MapMCPRender.capture(args),content=[{type="text",text=encodeJSON(result.manifest,true)}];
+		foreach(image in result.images){
+			local bb=image.encodePNG(); bb.pos=0;
+			content .. {type="image",mimeType="image/png",data=encodeBASE64(bb)};
+		}
+		return {content=content};
+	},
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_validate",
+	desc="Checks block/free-block references, bounds, duplicate UIDs, and map metadata consistency.",
+	argdef={target={type="object",desc=targetdesc}},
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.validate(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_evaluate",
+	desc="Evaluates a map region with independent validation, collision, route-topology, architectural, and image-exposure diagnostics. Collision collection is chunked to 8x8x8. Route and image results are advisory and never determine save readiness.",
+	argdef={
+		target={type="object",desc=targetdesc},
+		expectedRevision={type="number",desc="Revision to verify before evaluation"},
+		box={type="object",desc=boxdesc,required=true},
+		criteria={type="object",desc="Optional advisory routes, minWindows, minDoors, minStairs, minLights, and requireBuiltStructure"},
+		cameras={type="array",items={type="object"},desc="Evaluation camera views; defaults to game and a south-west angled view"},
+		lookAt={type="array",items={type="number"},desc="Optional shared target for the default camera"},
+		cameraOffset={type="array",items={type="number"},desc="Optional shared offset for the default camera"},
+		width={type="number",desc="Per-view image width","default"=384},
+		height={type="number",desc="Per-view image height","default"=256},
+		render={type="object",desc="Optional settingId, sky, weather, and background settings"},
+	},
+	func=@(args){
+		local result=MapMCPAdapter.evaluateStructure(args);
+		local visual=MapMCPRender.evaluate(args);
+		result.visual <- visual;
+		local scores=[];
+		foreach(v in [result.validation.score,result.architecture.score,result.visual.score]){
+			if(v!=null) scores .. v;
+		}
+		result.score <- length(scores) ? scores.reduce(@(v,x) v+x,0)/length(scores) : null;
+		local blocking = !result.validation.valid ||
+			result.architecture.checks.find(@(v) v["status"]=="fail");
+		result.status <- blocking ? "fail" : "pass";
+		result.readyForSave <- !blocking;
+		result.scorePolicy <- "Category scores are diagnostics. Only validation and explicitly requested architecture requirements affect save readiness. Route topology and image exposure are advisory.";
+		return {content=[{type="text",text=encodeJSON(result,true)}]};
+	},
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_save",
+	desc="Validates and saves the active map editor. A matching expectedRevision is required.",
+	argdef={
+		target={type="object",desc=targetdesc},
+		expectedRevision={type="number",desc="Expected active map revision",required=true},
+		backup={type="boolean",desc="Create a BW, webp, and map-setting backup under work/ai/map-backups","default"=true},
+	},
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.save(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_repair",
+	desc="Applies named reversible repair suggestions from map_validate. Supports removeDuplicateFreeBlocks and removeOutsideFreeBlocks.",
+	argdef={
+		target={type="object",desc=targetdesc},
+		expectedRevision={type="number",desc="Expected active map revision",required=true},
+		repairs={type="array",items={type="string"},desc="Repair suggestion IDs returned by map_validate",required=true},
+	},
+	func=@(args){ return {content=[{type="text",text=encodeJSON(MapMCPAdapter.repair(args),true)}]}; },
+}
+
+mcptools .. {
+	name="rpgcobo_editor_map_asset_create",
+	desc="Creates a reusable map asset from a map range after user confirmation.",
+	argdef={
+		target={type="object",desc=targetdesc},
+		expectedRevision={type="number",desc="Expected map revision",required=true},
+		box={type="object",desc=boxdesc,required=true},
+		assetId={type="string",desc="MA000-style ID, or auto"},
+		name={type="object",desc="Localized name table",required=true},
+		groupId={type="number",desc="Map asset group ID","default"=0},
+		tags={type="number",desc="Optional numeric tag flags","default"=0},
+	},
+	func=@(args){ return MapMCPAdapter.createAsset(args); },
+}
+
+mcptools .. {
+	name="rpgcobo_project_map_create",
+	desc="Creates a map from a template, existing map, or blank voxel world after user confirmation. Call rpgcobo_editor_map_get_generation_guide before designing the new map.",
+	argdef={
+		mapId={type="string",desc="M000-style ID; omitted to choose the first free ID"},
+		name={type="object",desc="Localized name table",required=true},
+		groupId={type="number",desc="Map group ID","default"=-1},
+		source={type="object",desc=`Source {"kind":"template|map","mapId":"M980"} or {"kind":"blank","baseMapId":"M980","size":[128,64,128],"floor":true}`,required=true},
+		open={type="boolean",desc="Open the new map after creation","default"=true},
+	},
+	func=@(args){ return MapMCPAdapter.createMap(args); },
+}

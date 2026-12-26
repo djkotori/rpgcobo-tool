@@ -51,6 +51,8 @@ class BattleRunnerBase
 	enemies = null;					//	RPGCharaBase[]
 	charas = null;					//	RPGCharaBase[] : 全てのキャラ
 	chara3ds = null;
+	memberloc3d = null;				//	RPG3DGhost
+	enemyloc3d = null;				//	RPG3DGhost
 	
 	battleui = null;				//	SKView : バトル画面下部に常駐するUI。
 	thread = null;					//	バトル処理を走らせるスレッド。runTurnBattleがループする。
@@ -110,6 +112,18 @@ class BattleRunnerBase
 	//	バトル用のキャラをステージに配置する。※後から追加できるように！！！
 	//	パーティーメンバー、エネミー
 	function setupCharas(){
+		//	目標位置に不可視のRPG3DGhostを配置。スキル時などのターゲット表示用に使用する
+		local emk = viewtype==1 ? "*enemyloc_fv" : "*enemyloc";
+		local mmk = viewtype==1 ? "*memberloc_fv" : "*memberloc";
+		local eloc = stage.getLocation( emk);	//	マーカー位置
+		local mloc = stage.getLocation( mmk);	//	マーカー位置
+		memberloc3d = RPG3DObject.create3DObject( {});
+		memberloc3d.setPosition( [mloc.pos.x, mloc.pos.y, mloc.pos.z, mloc.dir]);
+		stage.scn.addObject( memberloc3d);
+		enemyloc3d = RPG3DObject.create3DObject( {});
+		enemyloc3d.setPosition( [eloc.pos.x, eloc.pos.y, eloc.pos.z, eloc.dir]);
+		stage.scn.addObject( enemyloc3d);
+		//	
 		local pa = rpgstat.members.filter( @( v) v);	//	実際のメンバー数
 		foreach( pc in rpgstat.members){	//	パーティーメンバーをバトルに参加
 			if( !pc) continue;
@@ -118,14 +132,12 @@ class BattleRunnerBase
 			p3d.setPosition( p);
 		}
 		//	※エネミーの配置。バトルに渡されたエネミーグループ設定。
-		local mk = viewtype==1 ? "*enemyloc_fv" : "*enemyloc";
-		local eloc = stage.getLocation( mk);	//	マーカー位置
 		foreach( v in battledata.enemies){		//	{id,x,z}
 			local ec = RPGEnemy();
 			ec.setDataID( v.id);
 			local e3d = addBattleEnemy( ec);
 			local ls = enemylocscale[viewtype];
-			local p = Vector3D( eloc.pos).add( v.x*ls.x, 0 v.z*ls.z);	//	なんかzが縮こまる
+			local p = Vector3D( eloc.pos).add( v.x*ls.x, 0, v.z*ls.z);	//	なんかzが縮こまる
 			local epos = (p.x, p.y, p.z, eloc.dir);
 			e3d.setPosition( epos);
 		}

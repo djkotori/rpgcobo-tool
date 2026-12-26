@@ -1,0 +1,14 @@
+{
+	"mcpServers": {
+		"rpg-cobo": {
+			"type": "stdio",
+			"command": ".\\rpgcobo.exe",
+			"args": [
+				"-mcp-stdio"
+			],
+			"tools": [
+				"*"
+			]
+		}
+	}
+}

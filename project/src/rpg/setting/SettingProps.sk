@@ -553,6 +553,7 @@ stageprops .. {
 	lbl = "$T.setting_playervisible"
 	type = BOOL
 	defval = true
+	variable = 1
 
 	func = @( stage, val){
 		stage.setPlayerVisible( val);
@@ -560,14 +561,39 @@ stageprops .. {
 };
 
 stageprops .. {
-	pid = "playermodel"
+	pid = "player3d"
 	lbl = "$T.setting_playermodel"
-	type = DATAID
-	datatype = ["player"]
-	defval = null	//	null=先頭
+	type = RESID
+	restype=["chara_vox", "poly_mdl"]
+	filter=@( i, d){
+		switch( i[0]){
+		case 'P': return d["charause"];
+		}
+		return true;
+	},
+	nullable = true
+	defval = null
+	variable = 1
 
 	func = @( stage, val){
 		stage.changePlayer3D( val);
+	}
+};
+
+stageprops .. {
+	pid = "playeraction"
+	lbl = "$T.setting_playeraction"
+	type = LIST
+	list = [
+		{ lbl="人", val="human" }
+		{ lbl="船", val="ship" }
+		{ lbl="飛行船", val="airship" }
+	]
+	defval = "human"
+	variable = 1
+
+	func = @( stage, val){
+		stage.changePlayerAction( val);
 	}
 };
 

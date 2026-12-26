@@ -194,12 +194,14 @@ class SkillCommand
 	function commonSkillFunc(){
 		waitFor( src);
 		act( skill["useact"])?.wait();			//	発動モーション実行。指定されてなければ無視。
-		local na = skill["atknum"];
-		for( local l = (na?rnd( na[0], na[1]+1):1); l > 0;l --){		//	
-			local refs = [];
+		local na = skill["atknum"], n = (na?rnd( na[0], na[1]+1):1);
+		for( local l = 0; l < n;l ++){		//	
+			local refs = [], excl = {};
 			foreach( i, dst in dsts){
-				local dmg = prepareTarget( dst);				//	共通セットアップ処理。ここで対象変化の場合あり。かばうなど。
+				local dmg = prepareTarget( dst, excl);			//	共通セットアップ処理。ここで対象変化の場合あり。かばうなど。
 				if( !dmg) continue;								//	対象に効果ない場合は飛ばし
+				dmg.idx_dst = i;
+				dmg.idx_atk = l;
 				calcDamage( dmg);								//	ダメージを計算。カウンター、反射、吸収などもここで決まる。
 				attackAction( dmg);								//	攻撃モーション＋ヒットモーション。ウェイトする。
 			}
@@ -207,7 +209,7 @@ class SkillCommand
 			applyEvents();
 			::rpgstage.battle.dieCheck( this);	//	applyEventsで死んでる場合がある。。。
 			if( src.isDead()) break;			//	カウンター等で死んでたら
-			if( l > 1 && israndomtgt[skill.cmdtgt]){	//	ランダムターゲットは複数回攻撃時に毎回標的を変える
+			if( l < n-1 && israndomtgt[skill.cmdtgt]){	//	ランダムターゲットは複数回攻撃時に毎回標的を変える
 				dsts = [rpgstage.battle.chooseRandomTarget( src, skill.cmdtgt)];
 			}
 		}
@@ -297,18 +299,23 @@ class SkillCommand
 	//	内部処理
 	
 	//	
-	function prepareTarget( dst){
+	function prepareTarget( dst, excl=null){
 		if( !dst) return null;
-		rpgstage.battle.defchr = dst;		//	ひとまず現段階でのdefchrを設定
+		if( excl[dst]) return null;
+		local battle = ::rpgstage.battle;
+		battle.defchr = dst;		//	ひとまず現段階でのdefchrを設定
 		if( dst.isDead()){
-			if( skill.flags & (1<<FLAG_TARGET_ALT)){	//	対象が死亡時に別の対象を選択する
-				local dst_ = rpgstage.battle.chooseRandomTarget( src, skill.cmdtgt);
+			if( skill.flags & (1<<FLAG_TARGET_ALT)){	//	対象が死亡時に別の対象を選択する。この際にexclに入っているものは選ばない
+				local tgtlist = battle.charas.filter( @( dst) !excl[dst] && ::isCommandTarget( src, dst, skill.cmdtgt));
+				tgtlist.sort( @( v) rnd( v.TGR));
+				local dst_ = tgtlist.last();
 				if( dst_) dst = dst_;
 			}
 		}
+		if( excl) excl[dst] <- true;	//	1回の攻撃では同じ対象に複数回ヒットしないようにする。※"targetchange"で変更前の対象を追加。
 		local dmg = Damage( this, dst);
 		emitOption( "targetchange", dmg);	//	ターゲット変化オプション。かばう、
-		rpgstage.battle.defchr = dst;		//	dstが変わっていることがあるので再代入
+		battle.defchr = dst;		//	dstが変わっていることがあるので再代入
 		return dmg;
 	}
 	
@@ -354,7 +361,8 @@ class SkillCommand
 	//	atkactから繋がるようにhitactまで実行
 	function attackAction( dmg){
 		local dst3d = ::rpgstage.battle.getChara3D( dmg.dst);
-		local atkact = act( skill["atkact"], { dmg=dmg, chr=dmg.src, dst3d=dst3d });
+		local grp3d = ::rpgstage.battle[(dmg.dst instanceof RPGEnemy) ? "enemyloc3d" : "memberloc3d"];
+		local atkact = act( skill["atkact"], { dmg=dmg, chr=dmg.src, dst3d=dst3d, grp3d=grp3d, idx_atk=dmg.idx_atk, idx_dst=dmg.idx_dst });
 		atkact?.wait();	//	この場で待つ必要あり
 		hitAction( dmg);
 	}
@@ -661,6 +669,8 @@ class Damage
 	
 	src = null;				//	RPGChara : 攻撃者
 	dst = null;				//	RPGChara : 被攻撃者
+	idx_dst = 0;			//	int : 被攻撃者のインデックス
+	idx_atk = 0;			//	int : 攻撃回数のインデックス
 	
 	skill = null;			//	スキルデータ
 	form = null;			//	DamageFormula

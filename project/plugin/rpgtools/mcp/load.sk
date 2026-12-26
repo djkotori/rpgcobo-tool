@@ -2,3 +2,6 @@
 runsk( "MCPServer.sk");
 runsk( "MCPServerTools.sk");
 runsk( "MCPServerRenderTools.sk");
+runsk( "MapMCPAdapter.sk");
+runsk( "MapMCPRender.sk");
+runsk( "MCPServerMapTools.sk");

@@ -121,7 +121,7 @@ local heightscaleprop = {
 
 local heightnoiseprop = {
 	pid="heightnoise", lbl={"ja":"高さノイズ", "en":"Height Noise"}, type=RANGE, cnt="cnt6.ui", notarg=1,
-	range=(0.0,2.0), q=10, defval=[0.8,1.2]
+	range=(0.0,2.0), q=10, defval=[1.0,1.3]
 };
 
 //	共通オブジェクト生成パラメータ
@@ -173,7 +173,7 @@ local pens = [
 		},
 		//
 		props=[
-			{ ...sizeprop, defval=[320,320] },
+			{ ...sizeprop, defval=[512,512] },
 			seedprop,
 			//	画像生成パラメータ
 			{ pid="mode", lbl="$T.lbl_mode", type=LIST, list=[
@@ -271,7 +271,7 @@ local pens = [
 		],
 		bioobjdensmap = {
 			[PLAIN]:     { [ROCK_S]: 0.15,[ROCK_M]: 0.07,[ROCK_L]: 0.05, [TREES_S]: 0.2, [TREES_M]: 0.04, [TREES_L]: 0.0, [TREE_S]: 0.1,[FLOWERS_A]: 0.4, [FLOWERS_B]: 0.3, [FLOWERS_C]: 0.3},
-			[DESERT]:    { [ROCK_S]: 0.3, [ROCK_M]: 0.4, [ROCK_L]: 0.3, [TREES_S]: 0.03, [TREES_M]: 0.0,  [TREES_L]: 0.0, [TREE_S]: 0.2, [FLOWERS_A]: 0.0, [FLOWERS_B]: 0.0, [FLOWERS_C]: 0.0},
+			[DESERT]:    { [ROCK_S]: 0.2, [ROCK_M]: 0.24, [ROCK_L]: 0.14, [TREES_S]: 0.03, [TREES_M]: 0.0,  [TREES_L]: 0.0, [TREE_S]: 0.2, [FLOWERS_A]: 0.0, [FLOWERS_B]: 0.0, [FLOWERS_C]: 0.0},
 			[FOREST]:    { [ROCK_S]: 0.13,[ROCK_M]: 0.1, [ROCK_L]: 0.04,[TREES_S]: 0.34,[TREES_M]: 1.5,  [TREES_L]: 0.4, [TREE_S]: 0.65, [FLOWERS_A]: 0.05,[FLOWERS_B]: 0.1, [FLOWERS_C]: 0.0},
 			[MOUNTAIN]:  { [ROCK_S]: 0.2, [ROCK_M]: 0.4, [ROCK_L]: 0.6, [TREES_S]: 0.04,[TREES_M]: 0.02, [TREES_L]: 0.0, [TREE_S]: 0.0, [FLOWERS_A]: 0.0, [FLOWERS_B]: 0.0, [FLOWERS_C]: 0.0},
 			[COAST]:     { [ROCK_S]: 0.1, [ROCK_M]: 0.0, [ROCK_L]: 0.1, [TREES_S]: 0.0, [TREES_M]: 0.0,  [TREES_L]: 0.0, [TREE_S]: 0.2, [FLOWERS_A]: 0.0,[FLOWERS_B]: 0.0, [FLOWERS_C]: 0.0},
@@ -405,7 +405,7 @@ local pens = [
 				case MOUNTAIN:
 					local nm = Math.pow( (bio.countUsed( MOUNTAIN, x-2, z-2, 5, 5) + bio.countUsed( EXMOUNTAIN, x-2, z-2, 5, 5)) / 25.0, 1.4);
 					local nz = ::NoiseGen.value( x*0.15, z*0.15, 13245, 2, 2.0, 0.5);
-					y += (nz * 6.2 * nm ) * hnoise;
+					y += Math.max( (nz * 6.2 * nm ) * hnoise, 2.0);
 					local w = ::NoiseGen.worley( x*0.14, z*0.14, 512412); w*=w;
 					if( w >= 0.1){ y -= 1; }
 					if( nz >= 0.5){ blk = blkmap[MOUNTAIN_VAR]; }
@@ -413,7 +413,7 @@ local pens = [
 				case EXMOUNTAIN:
 					local nm = Math.pow( (bio.countUsed( EXMOUNTAIN, x-2, z-2, 5, 5)) / 25.0, 1.4);
 					local nz = ::NoiseGen.value( x*0.15, z*0.15, 13245, 2, 2.0, 1.5);// x*0.15, z*0.15, 13245, 3, 2.0, 0.5);
-					y += (nz * (3.5 + 5.2*nm)) * hnoise;
+					y += Math.max( (nz * (3.5 + 5.2*nm)) * hnoise, 2.0);
 					// local w = ::NoiseGen.worley( x*0.14, z*0.14, 512412); w*=w;
 					// if( w >= 0.1) y -= 1.5;
 					if( nz <= 0.2){ blk = blkmap[MOUNTAIN]; }

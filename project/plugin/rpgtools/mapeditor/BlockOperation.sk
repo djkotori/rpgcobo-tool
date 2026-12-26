@@ -117,6 +117,19 @@ class BlockOperation
 		return length( redoop);
 	}
 
+	function boxSetBlock( p){
+		local r = p.box, pos = tp_0, blk = p.blk;
+		local x0 = r.x, x1 = x0 + r.w;
+		local y0 = r.y, y1 = y0 + r.h;
+		local z0 = r.z, z1 = z0 + r.d;
+		for( local z = z0; z < z1; z ++)
+		for( local x = x0; x < x1; x ++)
+		for( local y = y0; y < y1; y ++){
+			_plcblk( pos.set( x, y, z), blk);
+		}
+		return length( redoop);
+	}
+
 	function boxPaintWater( p){
 		local r = p.box, pos = tp_0, blk = p.blk;
 		local x0 = r.x, x1 = x0 + r.w;
@@ -529,23 +542,21 @@ class BlockOperation
 		//	blocks
 		local x0 = br.x, y0 = br.y, z0 = br.z;
 		local w = br.w, h = br.h, d = br.d;
-		for( local z = 0; z < d; z ++) for( local x = 0; x < w; x ++){
-			local row = bw.collectBlocks( IRect3D( x+x0, y0, z+z0, 0, 1, h, 1));
-			local pos = m.transform( (x,0,z));
-			foreach( i, b in row){
-				if( b){	//	空気は置き換えない、、、
-					b = Block.rotate( b, rot);	//	ローテート可能なブロックはbが変化
-					_plcblk( pos, b);
-				}
-				++pos[1];
+		for( local z = 0; z < d; z ++) for( local x = 0; x < w; x ++) for( local y = 0; y < h; y ++){
+			local b = bw.blockat( x+x0, y+y0, z+z0);
+			if( b){	//	空気は置き換えない
+				local pos = m.transform( (x,y,z));
+				if( rot) b = (b&~(BLK_STATE_ROT*3)) | (rot*BLK_STATE_ROT);
+				_plcblk( pos, b);
 			}
 		}
 		//	freeblocks
-		local fba = bw.collectFreeBlocks( br);
+		local fba = bw.collectFreeBlocks( br, []);
 		foreach( fb in fba){
 			fb.fbuid = 0;	//	描画時にuidはリセットされる。uidのみ変更可能
-			local fbp = m.transformv( (fb.x-x0,fb.y-y0,fb.z-z0,fb.rot));
-			_plcfblk( fb, fbp, bw.nextfbuid());
+			local point = m.transform( (fb.x-x0,fb.y-y0,fb.z-z0));
+			local fbp = IPos( point[0], point[1], point[2], (fb.rot+rot)%4);
+			_plcfblk( fb, fbp, this.bw.nextfbuid());
 		}
 	}
 

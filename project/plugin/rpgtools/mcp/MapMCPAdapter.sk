@@ -1,0 +1,1258 @@
+import BlockFlagID;
+
+local mapmcpstate = { busy=false };
+local collisionChunkSize = 8;
+local collisionChunkVolume = 1024;
+
+class MapMCPAdapter
+{
+	static maxOps = 512;
+	static maxEditCells = 100000;
+	static maxQueryCells = 1000000;
+
+	static function fail( message, code=-32602){
+		throw Exception( message, code);
+	}
+
+	static function tableArg( value, field){
+		if( typeof( value) != SS_TABLE) fail( "%S must be an object" % field);
+		return value;
+	}
+
+	static function arrayArg( value, field, size=null){
+		if( typeof( value) != SS_ARRAY) fail( "%S must be an array" % field);
+		if( size != null && length( value) != size) fail( "%S must contain %d values" % (field,size));
+		return value;
+	}
+
+	static function intArg( value, field){
+		if( typeof( value) > SS_FLOAT || int( value) != value) fail( "%S must be an integer" % field);
+		return int( value);
+	}
+
+	static function numberArg( value, field){
+		if( typeof( value) > SS_FLOAT) fail( "%S must be a number" % field);
+		return value;
+	}
+
+	static function stringArg( value, field){
+		if( typeof( value) != SS_STRING || value == "") fail( "%S must be a non-empty string" % field);
+		return value;
+	}
+
+	static function ivec( value, field){
+		value = arrayArg( value, field, 3);
+		return [
+			intArg( value[0], field.."[0]"),
+			intArg( value[1], field.."[1]"),
+			intArg( value[2], field.."[2]"),
+		];
+	}
+
+	static function bounds( value, field, editor, checkInside=true){
+		value = tableArg( value, field);
+		local mn = ivec( value["min"], field..".min");
+		local mx = ivec( value["max"], field..".max");
+		for( local l=0; l<3; ++l){
+			if( mn[l] >= mx[l]) fail( "%S.min must be smaller than max on axis %d" % (field,l));
+		}
+		if( checkInside){
+			local size = [editor.bw.w, editor.bw.h, editor.bw.d];
+			for( local l=0; l<3; ++l){
+				if( mn[l] < 0 || mx[l] > size[l]){
+					fail( "%S is outside the map bounds [0,0,0]-[%d,%d,%d]" %
+						(field,size[0],size[1],size[2]));
+				}
+			}
+		}
+		return { min=mn, max=mx, rect=IRect3D( mn[0],mn[1],mn[2], mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]) };
+	}
+
+	static function activeEditor(){
+		local editor = ::skstudio.editor;
+		if( !(editor instanceof MapEditor)){
+			fail( "A map or map-asset editor must be active", -32001);
+		}
+		return editor;
+	}
+
+	static function resolveEditor( args, allowAsset=true){
+		local editor = activeEditor(), target = args["target"];
+		if( !target) return editor;
+		target = tableArg( target, "target");
+		local kind = target["kind"] || "active";
+		switch( kind){
+		case "active":
+			return editor;
+		case "map":
+			local mapid = stringArg( target["mapId"], "target.mapId");
+			if( editor.mapid != mapid) fail( "Map %S is not active; open it first" % mapid, -32001);
+			return editor;
+		case "asset":
+			if( !allowAsset) fail( "Map assets are not accepted for this operation" );
+			local assetid = stringArg( target["assetId"], "target.assetId");
+			if( editor.mapid || editor.bwres["name"] != assetid) fail( "Map asset %S is not active" % assetid, -32001);
+			return editor;
+		default:
+			fail( "Unsupported target.kind: %S" % kind);
+		}
+	}
+
+	static function revision( editor){
+		return editor.mcprev;
+	}
+
+	static function expectedRevision( args, editor){
+		local expected = args["expectedRevision"];
+		if( expected != undefined && expected != null && intArg( expected, "expectedRevision") != revision( editor)){
+			fail( "Map revision conflict: expected %d, actual %d" %
+				(int( expected),revision( editor)), -32002);
+		}
+	}
+
+	static function lock(){
+		if( mapmcpstate.busy) fail( "Another map edit is in progress", -32007);
+		mapmcpstate.busy = true;
+	}
+
+	static function unlock(){
+		mapmcpstate.busy = false;
+	}
+
+	static function open( args){
+		local target = tableArg( args["target"], "target"), path;
+		switch( target["kind"] || "map"){
+		case "map":
+			local mapid = stringArg( target["mapId"], "target.mapId");
+			if( !::conf.map[mapid]) fail( "Map not found: %S" % mapid, -32004);
+			path = "/.x/map/"..mapid;
+			break;
+		case "asset":
+			local assetid = stringArg( target["assetId"], "target.assetId");
+			if( !::conf._resource.map_asset[assetid]) fail( "Map asset not found: %S" % assetid, -32004);
+			path = "/.x/map_asset/"..assetid;
+			break;
+		default:
+			fail( "target.kind must be map or asset" );
+		}
+		::skstudio.openEditor( path);
+		local editor = ::skstudio.editor;
+		if( !(editor instanceof MapEditor)) fail( "Failed to open map editor for %S" % path, -32001);
+		return context( {}, editor);
+	}
+
+	static function cameraData( editor){
+		local cd = editor.canvas.camwork.getCameraData();
+		return {
+			target=[cd.to.x*2.0,cd.to.y*2.0,cd.to.z*2.0],
+			hpb=[cd.hpb.x*Math.RTOD,cd.hpb.y*Math.RTOD,cd.hpb.z*Math.RTOD],
+			fovy=cd.fovy,
+			viewport=cd.zoom,
+		};
+	}
+
+	static function selection( editor){
+		local tool = editor.toolmap["tool_sel"], box = tool?.selbox;
+		if( !box) return null;
+		return { min=[box.x,box.y,box.z], max=[box.x+box.w,box.y+box.h,box.z+box.d] };
+	}
+
+	static function context( args, editor=null){
+		editor = editor || resolveEditor( args);
+		local data = editor.data;
+		return {
+			mapId=editor.mapid,
+			assetId=editor.mapid ? null : editor.bwres?.name,
+			path=editor.mapid ? "/.x/map/"..editor.mapid : "/.x/map_asset/"..editor.bwres.name,
+			generationGuide="docs/doc-ai/mcp-mapedit-generation-guide.md",
+			revision=revision( editor),
+			size=[editor.bw.w,editor.bw.h,editor.bw.d],
+			selection=selection( editor),
+			dirty=editor.op.isChanged(),
+			undoable=editor.op.undoable(),
+			redoable=editor.op.redoable(),
+			camera=cameraData( editor),
+			mapProperties={
+				camwork=data ? data["camwork"] : null,
+				renderSettingId=data ? data["rsetid"] : null,
+				backgroundType=data ? data["bg"]?.type : null,
+				hasWeather=!!(data && data["weather"]),
+			},
+			limits={
+				maxEditOperations=maxOps,
+				maxTouchedCells=maxEditCells,
+				maxQueryCells=maxQueryCells,
+				maxCaptureViews=6,
+			},
+		};
+	}
+
+	static function decodeBlock( block, includeRotation=false){
+		if( !block) return { kind="air" };
+		local typeid = block&31, variantid = (block>>5)&0xff;
+		local bt = ::blks[typeid], bv = bt?.variations[variantid];
+		if( !bt || !bv) return { kind="invalid", packed=block };
+		local ret = {
+			kind="block", typeId=typeid, variantId=variantid,
+			name=::lang( bv["name"]||bt["name"]||""), "class"=bt.cls,
+			type=bv["type"], rotation=int((block/BLK_STATE_ROT)&3),
+			parts=[bv["vp0"]||null,bv["vp1"]||null,bv["vp2"]||null,bv["vp3"]||null],
+		};
+		return ret;
+	}
+
+	static function decodeFreeBlock( fb){
+		local fbt = ::fblks[fb.fbtype], va = fbt?.variations[fb.fbparam&0xfff];
+		local push=va ? (va["push"]||[0,0]) : [0,0];
+		local delta=IMat(fb.rot).transform((0,push[0],push[1]));
+		local ret = {
+			uid=fb.fbuid,
+			ref={ kind="freeBlock", typeId=fb.fbtype, variantId=fb.fbparam&0xfff },
+			position=[fb.x,fb.y,fb.z],
+			anchor=[fb.x-int(delta[0]),fb.y-int(delta[1]),fb.z-int(delta[2])],
+			push=[int(delta[0]),int(delta[1]),int(delta[2])],
+			rotation=fb.rot,
+			size=[fb.br.w,fb.br.h,fb.br.d],
+			bounds={ min=[fb.br.x,fb.br.y,fb.br.z], max=[fb.br.x+fb.br.w,fb.br.y+fb.br.h,fb.br.z+fb.br.d] },
+			state=int( fb.fbparam>>>31),
+			valid=!!va,
+		};
+		if( va) ret.name <- ::lang( va["name"]||fbt["name"]||"");
+		return ret;
+	}
+
+	static function checkFreeBlockPosition( ref, position, rotation, editor, field){
+		local probe=FreeBlock.create({
+			fbtype=ref.typeId,fbparam=ref.fblk.fbparam,
+			pos=position,rot=rotation
+		});
+		local bnd=IRect3D(0,0,0,editor.bw.w,editor.bw.h,editor.bw.d);
+		if(!probe || !probe.br.contacts(bnd)){
+			fail("%S is outside the map" % field);
+		}
+		return probe;
+	}
+
+	static function applyFreeBlockPush( ref, position, rotation){
+		local va=::fblks[ref.typeId].variations[ref.variantId];
+		local push=va["push"] || [0,0];
+		local delta=IMat(rotation).transform((0,push[0],push[1]));
+		return [position[0]+int(delta[0]),position[1]+int(delta[1]),position[2]+int(delta[2])];
+	}
+
+	static function query( args){
+		local editor = resolveEditor( args);
+		local box = args["box"] ? bounds( args["box"], "box", editor) :
+			{ min=[0,0,0], max=[editor.bw.w,editor.bw.h,editor.bw.d],
+				rect=IRect3D(0,0,0,editor.bw.w,editor.bw.h,editor.bw.d) };
+		local volume = box.rect.w*box.rect.h*box.rect.d;
+		local detail = args["detail"] || "summary";
+		if( detail!="summary" && detail!="rle" && detail!="cells") fail( "detail must be summary, rle, or cells" );
+		if( volume > maxQueryCells) fail( "Query covers %d cells; maximum is %d" % (volume,maxQueryCells), -32003);
+		local counts = {}, usage = {}, rows = [], cells = [], pos = [0,0,0], run = null, runs = [];
+		local bw = editor.bw, n=0;
+		for( local z=box.min[2]; z<box.max[2]; ++z){
+			for( local y=box.min[1]; y<box.max[1]; ++y){
+				local rowruns=[];
+				for( local x=box.min[0]; x<box.max[0]; ++x, ++n){
+					local block = bw.blockat( x,y,z);
+					local key = "%x" % (block||0);
+					if(key in counts) counts[key] += 1;
+					else counts[key] <- 1;
+					if(block){
+						local usekey="%d/%d" % (block&31,(block>>5)&0xff);
+						if(usekey in usage) usage[usekey].count += 1;
+						else{
+							local ref=decodeBlock(block);
+							usage[usekey] <- {ref=ref,count=1,rotations={}};
+						}
+						local rot="%d" % ((block/BLK_STATE_ROT)&3);
+						if(rot in usage[usekey].rotations) usage[usekey].rotations[rot] += 1;
+						else usage[usekey].rotations[rot] <- 1;
+					}
+					if( detail=="cells" && block){
+						cells .. { position=[x,y,z], block=decodeBlock( block)};
+					}
+					if( detail=="rle"){
+						if( run && run.packed==block){
+							++run.length;
+						}else{
+							run = { position=[x,y,z], length=1, block=decodeBlock( block), packed=block||0 };
+							rowruns .. run;
+						}
+					}
+				}
+				if( length( rowruns)) runs .. rowruns;
+				run = null;
+			}
+		}
+		local heightmap=[], samplex=box.max[0]-box.min[0], samplez=box.max[2]-box.min[2];
+		for( local z=box.min[2]; z<box.max[2]; ++z){
+			local row=[];
+			for( local x=box.min[0]; x<box.max[0]; ++x){
+				local top=-1;
+				for( local y=box.max[1]-1; y>=box.min[1]; --y){
+					if( bw.blockat( x,y,z)){ top=y; break; }
+				}
+				row .. top;
+			}
+			heightmap .. row;
+		}
+		local freeblocks=[];
+		foreach( fb in bw.collectFreeBlocks( box.rect, [])){
+			if( fb.br.contacts( box.rect)) freeblocks .. decodeFreeBlock( fb);
+		}
+		local result = {
+			mapId=editor.mapid, revision=revision( editor),
+			box={ min=box.min, max=box.max },
+			detail=detail, cellCount=n, blockCounts=counts,
+			blockUsage=Table.values(usage).sort(@(a,b) a.count>b.count ? -1 : a.count<b.count ? 1 : 0),
+			heightMap=heightmap, freeBlocks=freeblocks,
+		};
+		if( detail=="cells") result.cells <- cells;
+		if( detail=="rle") result.runs <- runs;
+		return result;
+	}
+
+	static function defaultFreeParam( fbt, variant){
+		local param=variant, cls=fbt.cls;
+		switch( cls){
+		case "column": param |= 4<<26; break;
+		case "slope": param |= (4<<20)|(4<<26); break;
+		case "roof": param |= (4<<14)|(6<<20)|(4<<26); break;
+		}
+		return param;
+	}
+
+	static function freeRef( value){
+		value = tableArg( value, "block");
+		if( (value["kind"]||"") != "freeBlock") fail( "block.kind must be freeBlock" );
+		local typeid=intArg( value["typeId"], "block.typeId");
+		local variantid=intArg( value["variantId"], "block.variantId");
+		local fbt=::fblks[typeid], va=fbt?.variations[variantid];
+		if( !fbt || !va) fail( "Unknown free block reference %d/%d" % (typeid,variantid), -32004);
+		local param=defaultFreeParam( fbt,variantid);
+		local state=intArg( value["state"]??0, "block.state");
+		if( state<0 || state>1) fail( "block.state must be 0 or 1" );
+		local size=value["size"];
+		if( size){
+			size=ivec( size, "block.size");
+			foreach( v in size) if( v<1 || v>31) fail( "Free block dimensions must be 1..31" );
+			switch( fbt.cls){
+			case "column":
+				if( va["ctype"]==2) param=(variantid)|(size[0]<<26);
+				else param=(variantid)|(size[1]<<26);
+				break;
+			case "slope": param=(variantid)|(size[0]<<20)|(size[2]<<26); break;
+			case "roof": param=(variantid)|(size[0]<<14)|(size[1]<<20)|(size[2]<<26); break;
+			default: fail( "This free block is not resizable" );
+			}
+		}else
+		if( fbt.cls!="column" && fbt.cls!="slope" && fbt.cls!="roof"){
+			param |= state<<31;
+		}
+		local fb=FreeBlock.create({fbtype:typeid,fbparam:param});
+		if( !fb) fail( "Failed to create free block %d/%d" % (typeid,variantid), -32004);
+		return { fblk=fb, typeId=typeid, variantId=variantid };
+	}
+
+	static function blockRef( value){
+		value=tableArg( value, "block");
+		local kind=value["kind"]||"air";
+		if( kind=="air") return { packed=0, ref={kind="air"} };
+		if( kind!="block") fail( "block.kind must be block or air" );
+		local typeid=intArg( value["typeId"], "block.typeId");
+		local variantid=intArg( value["variantId"], "block.variantId");
+		local bt=::blks[typeid], bv=bt?.variations[variantid];
+		if( !bt || !bv) fail( "Unknown block reference %d/%d" % (typeid,variantid), -32004);
+		local rot=intArg( value["rotation"]??0, "block.rotation");
+		if( rot<0 || rot>3) fail( "block.rotation must be 0..3" );
+		local state=intArg( value["state"]??0, "block.state");
+		if( state!=0) fail( "Normal block state is not supported yet" );
+		local packed=typeid|(variantid<<5);
+		if(rot) packed=(packed&~(BLK_STATE_ROT*3))|(rot*BLK_STATE_ROT);
+		return { packed=packed, ref={kind="block",typeId=typeid,variantId=variantid,rotation=rot} };
+	}
+
+	static function countBlockChange( editor, box, packed){
+		local count=0,bw=editor.bw;
+		for( local z=box.min[2];z<box.max[2];++z)
+		for( local x=box.min[0];x<box.max[0];++x)
+		for( local y=box.min[1];y<box.max[1];++y){
+			if( bw.blockat(x,y,z)!=packed) ++count;
+		}
+		return count;
+	}
+
+	static function refKind( ref){
+		return ref ? (ref["kind"]||"") : "";
+	}
+
+	static function blockMatches( block, from){
+		if(!from) return !!block;
+		local kind=refKind(from);
+		if(kind=="air") return !block;
+		return !!block && kind=="block" && (block&31)==from.typeId && ((block>>5)&0xff)==from.variantId;
+	}
+
+	static function freeBlockMatches( fb, from){
+		if(!from) return true;
+		local kind=refKind(from);
+		return kind=="freeBlock" && fb.fbtype==from.typeId && (fb.fbparam&0xfff)==from.variantId;
+	}
+
+	static function replaceRefSize( ref, old){
+		local value=deepclone(ref);
+		local fbt=::fblks[ref.typeId];
+		if(!value["size"] && (fbt.cls=="column"||fbt.cls=="slope"||fbt.cls=="roof")){
+			value.size <- [old.br.w,old.br.h,old.br.d];
+		}
+		if(value["state"]==undefined) value.state <- int(old.fbparam>>>31);
+		return value;
+	}
+
+	static function replaceFreeBlockPos( old, target, rotation){
+		local oldva=::fblks[old.fbtype].variations[old.fbparam&0xfff];
+		local oldpush=oldva["push"]||[0,0];
+		local olddelta=IMat(old.rot).transform((0,oldpush[0],oldpush[1]));
+		local newva=::fblks[target.typeId].variations[target.variantId];
+		local newpush=newva["push"]||[0,0];
+		local newdelta=IMat(rotation).transform((0,newpush[0],newpush[1]));
+		return [
+			old.x-int(olddelta[0])+int(newdelta[0]),
+			old.y-int(olddelta[1])+int(newdelta[1]),
+			old.z-int(olddelta[2])+int(newdelta[2]),
+		];
+	}
+
+	static function validateEdit( args, editor){
+		local ops=arrayArg( args["operations"], "operations");
+		if( !length(ops) || length(ops)>maxOps) fail( "operations must contain 1..%d entries" % maxOps, -32003);
+		local touched=0, normalized=[], hasresize=false;
+		foreach( i, raw in ops){
+			local op=tableArg(raw,"operations[%d]" % i), name=op["op"];
+			switch( name){
+			case "fill":
+			case "clear":
+				local box=bounds(op["box"],"operations[%d].box" % i,editor);
+				local block=name=="clear" ? {packed=0,ref={kind="air"}} : blockRef(op["block"]);
+				touched += box.rect.w*box.rect.h*box.rect.d;
+				normalized .. {op=name,box=box,block=block,changed=countBlockChange(editor,box,block.packed)};
+				break;
+			case "set":
+				local list=arrayArg(op["cells"],"operations[%d].cells" % i), nc=[];
+				if( !length(list)) fail( "set.cells must not be empty" );
+				foreach( j,rawcell in list){
+					local cell=tableArg(rawcell,"operations[%d].cells[%d]" % (i,j));
+					local pos=ivec(cell["position"],"operations[%d].cells[%d].position" % (i,j));
+					for(local k=0;k<3;++k){
+						local limit=[editor.bw.w,editor.bw.h,editor.bw.d][k];
+						if(pos[k]<0||pos[k]>=limit) fail("Cell position is outside the map");
+					}
+					local block=blockRef(cell["block"]);
+					nc .. {position=pos,block=block};
+				}
+				touched += length(nc);
+				normalized .. {op=name,cells=nc};
+				break;
+			case "replace":
+				local box=bounds(op["box"],"operations[%d].box" % i,editor);
+				local kind=op["kind"] || refKind(op["from"]) || refKind(op["to"]);
+				if(kind!="block" && kind!="freeBlock") fail("replace.kind must be block or freeBlock");
+				local from=op["from"] ? tableArg(op["from"],"operations[%d].from" % i) : null;
+				local to=tableArg(op["to"],"operations[%d].to" % i);
+				if(refKind(to)!="air" && refKind(to)!=kind) fail("replace.to.kind must match replace.kind");
+				if(from && refKind(from)!="air" && refKind(from)!=kind) fail("replace.from.kind must match replace.kind");
+				if(kind=="block"){
+					local target=blockRef(to), replacements=[];
+					for(local z=box.min[2];z<box.max[2];++z)
+					for(local x=box.min[0];x<box.max[0];++x)
+					for(local y=box.min[1];y<box.max[1];++y){
+						local old=editor.bw.blockat(x,y,z);
+						if(!blockMatches(old,from)) continue;
+						local packed=to.kind=="air" ? 0 : Block.mergeStates(target.packed,old);
+						if(packed!=old) replacements .. {position=[x,y,z],old=old,block=packed};
+					}
+					touched += box.rect.w*box.rect.h*box.rect.d;
+					normalized .. {op=name,kind=kind,box=box,replacements=replacements};
+				}else{
+					local targetAir=refKind(to)=="air", replacements=[];
+					foreach(old in editor.bw.collectFreeBlocks(box.rect,[])){
+						if(!old.br.contacts(box.rect) || !freeBlockMatches(old,from)) continue;
+						if(targetAir){
+							replacements .. {uid=old.fbuid,remove=true};
+						}else{
+							local target=freeRef(replaceRefSize(to,old));
+							local rot=op["rotation"]!=undefined ? intArg(op["rotation"],"operations[%d].rotation"%i) : old.rot;
+							if(rot<0||rot>3) fail("replace.rotation must be 0..3");
+							local pos=replaceFreeBlockPos(old,target,rot);
+							checkFreeBlockPosition(target,pos,rot,editor,"operations[%d].position"%i);
+							replacements .. {uid=old.fbuid,block=target,position=pos,rotation=rot,remove=false};
+						}
+					}
+					touched += length(replacements);
+					normalized .. {op=name,kind=kind,box=box,replacements=replacements};
+				}
+				break;
+			case "placeFreeBlock":
+				local ref=freeRef(op["block"]), pos=ivec(op["position"],"operations[%d].position" % i);
+				local rot=intArg(op["rotation"]??0,"operations[%d].rotation" % i);
+				if(rot<0||rot>3) fail("Free block rotation must be 0..3");
+				if(op["applyPush"]??true) pos=applyFreeBlockPush(ref,pos,rot);
+				checkFreeBlockPosition(ref,pos,rot,editor,"operations[%d]" % i);
+				normalized .. {op=name,block=ref,position=pos,anchor=op["position"],rotation=rot};
+				break;
+			case "updateFreeBlock":
+				local uid=intArg(op["uid"],"operations[%d].uid" % i), old=editor.bw.getFreeBlock(uid);
+				if(!old) fail("Free block not found: %d" % uid,-32004);
+				local pos=op["position"] ? ivec(op["position"],"operations[%d].position"%i) : [old.x,old.y,old.z];
+				local rot=intArg(op["rotation"]??old.rot,"operations[%d].rotation"%i);
+				local ref;
+				if(op["block"]) ref=freeRef(op["block"]);
+				else ref={fblk=old,typeId=old.fbtype,variantId=old.fbparam&0xfff};
+				if(op["applyPush"]??false) pos=applyFreeBlockPush(ref,pos,rot);
+				checkFreeBlockPosition(ref,pos,rot,editor,"operations[%d]" % i);
+				normalized .. {op=name,uid=uid,block=ref,position=pos,rotation=rot};
+				break;
+			case "deleteFreeBlock":
+				local uid=intArg(op["uid"],"operations[%d].uid" % i);
+				if(!editor.bw.getFreeBlock(uid)) fail("Free block not found: %d" % uid,-32004);
+				normalized .. {op=name,uid=uid};
+				break;
+			case "copyRegion":
+			case "moveRegion":
+				local srcbox=bounds(op["box"],"operations[%d].box" % i,editor);
+				local destination=ivec(op["position"],"operations[%d].position" % i);
+				local dstrect=IRect3D(destination[0],destination[1],destination[2],srcbox.rect.w,srcbox.rect.h,srcbox.rect.d);
+				if(dstrect.x<0||dstrect.y<0||dstrect.z<0||
+					dstrect.x+dstrect.w>editor.bw.w||dstrect.y+dstrect.h>editor.bw.h||dstrect.z+dstrect.d>editor.bw.d){
+					fail("Region destination is outside the map");
+				}
+				touched += srcbox.rect.w*srcbox.rect.h*srcbox.rect.d*2;
+				normalized .. {op=name,box=srcbox,destination=destination,dstrect=dstrect};
+				break;
+			case "placeAsset":
+				local assetid=stringArg(op["assetId"],"operations[%d].assetId" % i);
+				local source=readAssetWorld(assetid);
+				local position=ivec(op["position"],"operations[%d].position" % i);
+				local rotation=intArg(op["rotation"]??0,"operations[%d].rotation" % i);
+				local mirror=arrayArg(op["mirror"]||[1,1],"operations[%d].mirror" % i,2);
+				if(rotation<0||rotation>3) fail("Asset rotation must be 0..3");
+				if((mirror[0]!=1&&mirror[0]!=-1)||(mirror[1]!=1&&mirror[1]!=-1)) fail("mirror values must be 1 or -1");
+				local matrix=IMat().translate(position[0],position[1],position[2]).rotate(rotation)
+					.scale(mirror[0],mirror[1]).translate(-source.w/2,0,-source.d/2);
+				local dstrect=matrix.transform(IRect3D(0,0,0,source.w,source.h,source.d));
+				if(dstrect.x<0||dstrect.y<0||dstrect.z<0||
+					dstrect.x+dstrect.w>editor.bw.w||dstrect.y+dstrect.h>editor.bw.h||dstrect.z+dstrect.d>editor.bw.d){
+					fail("Asset placement is outside the map");
+				}
+				touched += source.w*source.h*source.d;
+				normalized .. {op=name,assetId=assetid,source=source,matrix=matrix,dstrect=dstrect};
+				break;
+			case "resize":
+				local size=ivec(op["size"],"operations[%d].size" % i);
+				local align=intArg(op["align"]??4,"operations[%d].align" % i);
+				local fill=!!(op["fill"]||false);
+				if(size[0]<2||size[0]>1024||size[2]<2||size[2]>1024||size[1]<2||size[1]>128){
+					fail("Map size must be within 2..1024 x 2..128 x 2..1024",-32003);
+				}
+				if(align<0||align>8) fail("resize.align must be 0..8");
+				normalized .. {op=name,size=size,align=align,fill=fill};
+				hasresize=true;
+				break;
+			default:
+				fail( "Unsupported operation at index %d: %S" % (i,name));
+			}
+		}
+		if(hasresize && length(normalized)!=1) fail("resize must be the only operation in an edit batch");
+		if(touched>maxEditCells) fail("Edit covers %d cells; maximum is %d" % (touched,maxEditCells),-32003);
+		return normalized;
+	}
+
+	static function readAssetWorld( assetid){
+		local data=::conf._resource.map_asset[assetid];
+		if(!data || !data["bw64"]) fail("Map asset not found: %S" % assetid,-32004);
+		local bb=uncompressZSTD(decodeBASE64(data.bw64));
+		return ObjectInput.decode(bb);
+	}
+
+	static function clearRegionOperation( bop, editor, rect){
+		bop.boxPaintBlock({box=rect,blk=0});
+		foreach(fb in editor.bw.collectFreeBlocks(rect,[])) bop.deleteFreeBlock({fbuid=fb.fbuid});
+	}
+
+	static function edit( args){
+		local editor=resolveEditor(args);
+		lock();
+		try{
+			expectedRevision(args,editor);
+			local normalized=validateEdit(args,editor), dry=!!(args["dryRun"]||false);
+			local results=[],changed=0,created=0,bop=BlockOperation(editor.bw),syncfb=false;
+			foreach(i,op in normalized){
+				switch(op.op){
+				case "fill":
+				case "clear":
+					local opchanged=op.changed;
+					if(!dry) bop.boxSetBlock({box=op.box.rect,blk=op.block.packed});
+					changed += opchanged;
+					results .. {opIndex=i,op=op.op,changedCells=opchanged};
+					break;
+				case "set":
+					local opchanged=0;
+					foreach(cell in op.cells){
+						if(editor.bw.blockat(cell.position)!=cell.block.packed) ++opchanged;
+						if(!dry) bop._plcblk(cell.position,cell.block.packed);
+					}
+					changed += opchanged;
+					results .. {opIndex=i,op=op.op,changedCells=opchanged};
+					break;
+				case "replace":
+					local opchanged=0;
+					foreach(replacement in op.replacements){
+						++opchanged;
+						if(dry) continue;
+						if(op.kind=="block"){
+							bop._plcblk(replacement.position,replacement.block);
+						}else
+						if(replacement.remove){
+							bop.deleteFreeBlock({fbuid=replacement.uid});
+							syncfb=true;
+						}else{
+							bop.placeFreeBlock({
+								fblk=replacement.block.fblk,fbuid=replacement.uid,
+								pos=replacement.position,rot=replacement.rotation
+							});
+							syncfb=true;
+						}
+					}
+					changed += opchanged;
+					results .. {opIndex=i,op=op.op,kind=op.kind,changedCells=opchanged};
+					break;
+				case "placeFreeBlock":
+					local uid=dry ? null : bop.placeFreeBlock({
+						fblk=op.block.fblk,pos=op.position,rot=op.rotation
+					});
+					++created; syncfb=true;
+					results .. {opIndex=i,op=op.op,createdFreeBlockUid=uid};
+					break;
+				case "updateFreeBlock":
+					if(!dry) bop.placeFreeBlock({
+						fblk=op.block.fblk,fbuid=op.uid,pos=op.position,rot=op.rotation
+					});
+					syncfb=true;
+					results .. {opIndex=i,op=op.op,uid=op.uid};
+					break;
+				case "deleteFreeBlock":
+					if(!dry) bop.deleteFreeBlock({fbuid=op.uid});
+					syncfb=true;
+					results .. {opIndex=i,op=op.op,uid=op.uid};
+					break;
+				case "copyRegion":
+				case "moveRegion":
+					if(!dry){
+						local source=editor.bw.createCopy(op.box.rect);
+						clearRegionOperation(bop,editor,op.dstrect);
+						if(op.op=="moveRegion") clearRegionOperation(bop,editor,op.box.rect);
+						bop.drawWorld(source,null,IMat().translate(op.destination[0],op.destination[1],op.destination[2]));
+					}
+					syncfb=true;
+					changed += op.dstrect.w*op.dstrect.h*op.dstrect.d;
+					results .. {opIndex=i,op=op.op,changedCells=op.dstrect.w*op.dstrect.h*op.dstrect.d};
+					break;
+				case "placeAsset":
+					if(!dry) bop.drawWorld(op.source,null,op.matrix);
+					syncfb=true;
+					changed += op.dstrect.w*op.dstrect.h*op.dstrect.d;
+					results .. {opIndex=i,op=op.op,assetId=op.assetId,bounds={
+						min=[op.dstrect.x,op.dstrect.y,op.dstrect.z],
+						max=[op.dstrect.x+op.dstrect.w,op.dstrect.y+op.dstrect.h,op.dstrect.z+op.dstrect.d],
+					}};
+					break;
+				}
+			}
+			if(dry){
+				local resizeop=length(normalized)==1 ? normalized[0].op=="resize" : false;
+				unlock();
+				return {
+					dryRun=true,revision=revision(editor),changedCells=changed,
+					createdFreeBlocks=created,operationResults=results,warnings=resizeop?["Resize capture will be generated after applying."]:[],
+				};
+			}
+			if(length(normalized)==1 && normalized[0].op=="resize"){
+				local op=normalized[0];
+				editor.resizeMap(op.size[0],op.size[1],op.size[2],op.align,op.fill);
+				unlock();
+				return {dryRun=false,revision=revision(editor),changedCells=0,createdFreeBlocks=0,
+					operationResults=[{opIndex=0,op="resize",size=op.size}],warnings=[]};
+			}
+			if(!bop.len()){
+				unlock();
+				return {revision=revision(editor),changedCells=0,createdFreeBlocks=0,operationResults=results,warnings=["No map data changed."]};
+			}
+			if(syncfb && editor.tool){
+				local synct={};
+				bop.redoop .. @() editor.tool.syncFBGizmo(synct);
+				bop.undoop .. @() editor.tool.restoreFBGizmo(synct);
+			}
+			bop.submit(editor);
+			editor.refresh();
+			editor.canvas.view.repaint();
+			local ret={
+				dryRun=false,revision=revision(editor),changedCells=changed,
+				createdFreeBlocks=created,operationResults=results,warnings=[],
+				label=args["label"]||"",
+			};
+			unlock();
+			return ret;
+		}catch(ex){
+			unlock();
+			throw ex;
+		}
+	}
+
+	static function history( args){
+		local editor=resolveEditor(args);
+		expectedRevision(args,editor);
+		local action=args["action"];
+		local ok=false;
+		if(action=="undo") ok=editor.op.undo();
+		else if(action=="redo") ok=editor.op.redo();
+		else fail("action must be undo or redo");
+		if(!ok) fail("No %S operation is available" % action);
+		editor.bumpMCPRevision();
+		editor.refresh();
+		::skstudio.updateChangeFile(editor);
+		return {action=action,revision=revision(editor),undoable=editor.op.undoable(),redoable=editor.op.redoable()};
+	}
+
+	static function select( args){
+		local editor=resolveEditor(args), tool=editor.toolmap["tool_sel"];
+		if(args["clear"]){
+			tool.selbox=null; tool.sksel?.kill(); tool.sksel=null;
+			return {selection=null,revision=revision(editor)};
+		}
+		if(args["box"]){
+			local box=bounds(args["box"],"box",editor);
+			local mode=int(args["mode"]??1);
+			editor.changeTool("tool_sel");
+			tool._selectbox(mode,box.rect);
+		}
+		return {selection=selection(editor),revision=revision(editor)};
+	}
+
+	static function catalog( args, limitOverride=null){
+		local kind=args["kind"]||"all", query=(args["query"]||"").toLowerCase();
+		local limit=Math.clamp(int(args["limit"]??100),1,500);
+		if(limitOverride!=null) limit=limitOverride;
+		local items=[];
+		if(kind=="all"||kind=="block"){
+			foreach(typeid,bt in ::blks){
+				if(!bt || !bt["variations"]) continue;
+				foreach(variantid,va in bt.variations){
+					if(va["hide"]) continue;
+					local name=::lang(va["name"]||bt["name"]||"");
+					local item={
+						ref={kind="block",typeId=typeid,variantId=variantid},
+						name=name,"class"=bt.cls,type=va["type"],hidden=!!va["hide"],
+						placement=va["plc"]||null,categories=va["catg"]||null,
+						resizable=[],parts=[va["vp0"]||null,va["vp1"]||null,va["vp2"]||null,va["vp3"]||null],
+					};
+					local reftext="%d/%d" % (typeid,variantid);
+					if(query==""||encodeJSON(item).toLowerCase().contains(query)||reftext.contains(query)) items .. item;
+					if(length(items)>=limit) return {kind=kind,items=items,truncated=true};
+				}
+			}
+		}
+		if(kind=="all"||kind=="freeBlock"){
+			foreach(typeid,fbt in ::fblks){
+				if(!fbt || !fbt["variations"]) continue;
+				foreach(variantid,va in fbt.variations){
+					if(va["hide"]) continue;
+					local ref=freeRef({kind="freeBlock",typeId=typeid,variantId=variantid});
+					local fb=ref.fblk,name=::lang(va["name"]||fbt["name"]||"");
+					local resize=[];
+					switch(fbt.cls){
+					case "column": resize=[va["ctype"]==2?"width":"height"]; break;
+					case "slope": resize=["width","depth"]; break;
+					case "roof": resize=["width","height","depth"]; break;
+					}
+					local item={
+						ref={kind="freeBlock",typeId=typeid,variantId=variantid},
+						name=name,"class"=fbt.cls,type=va["type"],bounds=[fb.br.w,fb.br.h,fb.br.d],
+						placement=va["plc"]||null,categories=va["catg"]||null,resizable=resize,
+						push=va["push"]||null,parts=[va["vp0"]||null,va["vp1"]||null,va["vp2"]||null,va["vp3"]||null],
+					};
+					if(query==""||encodeJSON(item).toLowerCase().contains(query)||("%d/%d"%(typeid,variantid)).contains(query)) items .. item;
+					if(length(items)>=limit) return {kind=kind,items=items,truncated=true};
+				}
+			}
+		}
+		if(kind=="all"||kind=="asset"){
+			foreach(assetid,asset in ::conf._resource.map_asset){
+				if(typeof(assetid)!=SS_STRING||assetid[0]=='_') continue;
+				local name=::lang(asset["name"]||"");
+				local item={ref={kind="asset",assetId=assetid},name=name,groupId=asset["group"]||null};
+				if(query==""||name.toLowerCase().contains(query)||assetid.toLowerCase().contains(query)) items .. item;
+				if(length(items)>=limit) return {kind=kind,items=items,truncated=true};
+			}
+		}
+		return {kind=kind,items=items,truncated=false};
+	}
+
+	static function validate( args){
+		local editor=resolveEditor(args), bw=editor.bw, errors=[],warnings=[];
+		local bnd=IRect3D(0,0,0,bw.w,bw.h,bw.d);
+		local dup=bw.duplicationCheck();
+		foreach(d in dup) errors .. {code="DUPLICATE_FREE_BLOCK",uids=d};
+		local fba=bw.collectFreeBlocks(-1,[]),uids={};
+		foreach(fb in fba){
+			if(uids[fb.fbuid]) errors .. {code="DUPLICATE_FREE_BLOCK_UID",uid=fb.fbuid};
+			else uids[fb.fbuid]<-true;
+			local fbt=::fblks[fb.fbtype],va=fbt?.variations[fb.fbparam&0xfff];
+			if(!fbt||!va) errors .. {code="MISSING_FREE_BLOCK_RESOURCE",uid=fb.fbuid,typeId=fb.fbtype,variantId=fb.fbparam&0xfff};
+			else if(!fb.br.contacts(bnd)){
+				warnings .. {code="FREE_BLOCK_FULLY_OUTSIDE",uid=fb.fbuid,bounds={
+					min=[fb.br.x,fb.br.y,fb.br.z],
+					max=[fb.br.x+fb.br.w,fb.br.y+fb.br.h,fb.br.z+fb.br.d],
+				}};
+			}
+		}
+		local seen={};
+		for(local z=0;z<bw.d;++z)for(local x=0;x<bw.w;++x)for(local y=0;y<bw.h;++y){
+			local block=bw.blockat(x,y,z);
+			if(!block) continue;
+			local typeid=block&31,variantid=(block>>5)&0xff,key="%d/%d"%(typeid,variantid);
+			if(seen[key]) continue;
+			seen[key]<-true;
+			local bt=::blks[typeid],va=bt?.variations[variantid];
+			if(!bt||!va) errors .. {code="MISSING_BLOCK_RESOURCE",typeId=typeid,variantId=variantid};
+		}
+		local data=editor.data;
+		if(data && (data.size[0]!=bw.w||data.size[1]!=bw.h||data.size[2]!=bw.d)){
+			errors .. {code="MAP_SIZE_MISMATCH",mapSize=data.size,blockWorldSize=[bw.w,bw.h,bw.d]};
+		}
+		local suggestions=[];
+		if(length(dup)) suggestions .. {id="removeDuplicateFreeBlocks",destructive=false,count=length(dup)};
+		local outside=warnings.find(@(v) v["code"]=="FREE_BLOCK_FULLY_OUTSIDE");
+		if(outside) suggestions .. {id="removeOutsideFreeBlocks",destructive=false};
+		return {valid=!length(errors),revision=revision(editor),errors=errors,warnings=warnings,repairSuggestions=suggestions};
+	}
+
+	static function collisionVoxelGrid( editor, box){
+		local volume=box.rect.w*box.rect.h*box.rect.d;
+		if(volume>98304) fail("Collision evaluation is limited to 98304 cells",-32003);
+		local bci=BlockColiderInterface(editor.bw);
+		bci.setFlagMask(BLK_SOLID|BLK_PLANT|BLK_BARRIOR|BLK_SOLIDFB|BLK_TERRAIN_BOXCOL);
+		local grid=array(volume);
+		for(local z=box.min[2];z<box.max[2];z+=collisionChunkSize)
+		for(local x=box.min[0];x<box.max[0];x+=collisionChunkSize)
+		for(local y=box.min[1];y<box.max[1];y+=collisionChunkSize){
+			local w=Math.min(collisionChunkSize,box.max[0]-x);
+			local h=Math.min(collisionChunkSize,box.max[1]-y);
+			local d=Math.min(collisionChunkSize,box.max[2]-z);
+			local chunk=IRect3D(x,y,z,w,h,d),values=bci.collectCollisions(chunk,[]);
+			if(length(values)!=w*h*d) fail("collectCollisions returned an invalid chunk size",-32006);
+			for(local lz=0;lz<d;++lz)
+			for(local lx=0;lx<w;++lx)
+			for(local ly=0;ly<h;++ly){
+				local sx=x+lx-box.min[0],sy=y+ly-box.min[1],sz=z+lz-box.min[2];
+				grid[sy+(sx+sz*box.rect.w)*box.rect.h] = values[ly+(lx+lz*w)*h];
+			}
+		}
+		return grid;
+	}
+
+	static function collisionAt( grid, box, x, y, z){
+		if(x<box.min[0]||x>=box.max[0]||y<box.min[1]||y>=box.max[1]||z<box.min[2]||z>=box.max[2]) return 0;
+		local sx=x-box.min[0],sy=y-box.min[1],sz=z-box.min[2];
+		return grid[sy+(sx+sz*box.rect.w)*box.rect.h]||0;
+	}
+
+	static function collisionSolid( value){
+		return value&63;
+	}
+
+	static function walkSurface( grid, box, x, z, minClearance=2, preferredY=null){
+		local floor=null, bestDistance=0x7fffffff;
+		for(local y=box.min[1];y<box.max[1];++y){
+			if(!collisionSolid(collisionAt(grid,box,x,y,z))) continue;
+			local clear=true;
+			for(local cy=y+1;cy<Math.min(y+1+minClearance,box.max[1]);++cy){
+				if(collisionSolid(collisionAt(grid,box,x,cy,z))){clear=false;break;}
+			}
+			if(!clear) continue;
+			local distance=preferredY==null ? box.max[1]-y : Math.abs(y-preferredY);
+			if(distance<bestDistance){floor=y;bestDistance=distance;}
+		}
+		if(floor==null) return null;
+		return floor;
+	}
+
+	static function routeMetric( editor, box, route, grid){
+		local from=ivec(route["from"],"criteria.routes.from");
+		local to=ivec(route["to"],"criteria.routes.to");
+		local maxstep=intArg(route["maxStep"]??2,"criteria.routes.maxStep");
+		local sx=from[0],sz=from[2],tx=to[0],tz=to[2];
+		local floors={},walkable={},queue=[[sx,sz,0]],qi=0,visited=0;
+		local total=Math.max(Math.abs(tx-sx)+Math.abs(tz-sz),1);
+		local key(x,z){ return x..","..z; }
+		local floorAt(x,z){
+			local k=key(x,z);
+			if(k in floors) return floors[k];
+			local f=null;
+			if(x>=box.min[0]&&x<box.max[0]&&z>=box.min[2]&&z<box.max[2]){
+				local distance=Math.abs(tx-x)+Math.abs(tz-z);
+				local weight=Math.clamp(1.0-float(distance)/total,0.0,1.0);
+				local preferred=int(Math.lerp(from[1],to[1],weight));
+				f=walkSurface(grid,box,x,z,intArg(route["clearance"]??2,"criteria.routes.clearance"),preferred);
+			}
+			floors[k]<-f;
+			return f;
+		};
+		local startFloor=floorAt(sx,sz),endFloor=floorAt(tx,tz);
+		if(startFloor==null||endFloor==null){
+			return {found=false,distance=null,visited=0,from=[sx,startFloor,sz],to=[tx,endFloor,tz],
+				startWalkable=startFloor!=null,endWalkable=endFloor!=null,maxStep=maxstep,advisory=true};
+		}
+		walkable[key(sx,sz)]<-true;
+		local dirs=[[1,0],[-1,0],[0,1],[0,-1]],found=null,reachable=0;
+		while(qi<length(queue)){
+			local node=queue[qi++],x=node[0],z=node[1],dist=node[2],fy=floorAt(x,z);
+			++visited;
+			if(x==tx&&z==tz){ found=dist; break; }
+			foreach(d in dirs){
+				local nx=x+d[0],nz=z+d[1],nk=key(nx,nz);
+				if(nk in walkable) continue;
+				local nf=floorAt(nx,nz);
+				if(nf==null || Math.abs(nf-fy)>maxstep) continue;
+				walkable[nk]<-true;
+				queue .. [nx,nz,dist+1];
+			}
+		}
+		return {
+			found=found!=null,distance=found,visited=visited,
+			from=[sx,startFloor,sz],to=[tx,endFloor,tz],
+			startWalkable=true,endWalkable=true,maxStep=maxstep,advisory=true,
+		};
+	}
+
+	static function architectureMetric( editor, box, criteria){
+		local doors=0,windows=0,lights=0,solidfb=0,stairs=0;
+		foreach(fb in editor.bw.collectFreeBlocks(box.rect,[])){
+			if(!fb.br.contacts(box.rect)) continue;
+			local fbt=::fblks[fb.fbtype],va=fbt?.variations[fb.fbparam&0xfff];
+			if(!fbt||!va) continue;
+			local parts=encodeJSON([va["vp0"]||"",va["vp1"]||""]).toLowerCase();
+			if(fbt.cls=="door") ++doors;
+			if(parts.contains("win")||parts.contains("window")) ++windows;
+			if(fbt.cls=="slope"||parts.contains("stair")) ++stairs;
+			if((fbt["flags"]||0)&BLK_HAS_LIGHT) ++lights;
+			if((fbt["flags"]||0)&BLK_SOLIDFB) ++solidfb;
+		}
+		local useTypes={},occupied=0,terrain=0,build=0,heightSum=0,weighted=0;
+		local windowBlockCells=0,stairBlockCells=0;
+		local centerx=(box.min[0]+box.max[0]-1)*0.5,centerz=(box.min[2]+box.max[2]-1)*0.5;
+		for(local z=box.min[2];z<box.max[2];++z)for(local x=box.min[0];x<box.max[0];++x){
+			local top=null,topblock=0;
+			for(local y=box.max[1]-1;y>=box.min[1];--y){
+				local b=editor.bw.blockat(x,y,z);
+				if(b){top=y;topblock=b;break;}
+			}
+			if(top==null) continue;
+			++occupied;
+			local bt=::blks[topblock&31],va=bt?.variations[(topblock>>5)&0xff];
+			local parts=va ? encodeJSON([va["vp0"]||"",va["vp1"]||""]).toLowerCase() : "";
+			if(parts.contains("win")||parts.contains("window")) ++windowBlockCells;
+			if(parts.contains("stair")||parts.contains("step")) ++stairBlockCells;
+			if(bt?.cls=="build") ++build; else ++terrain;
+			local k=(topblock&31).."/"..((topblock>>5)&0xff);
+			if(k in useTypes) useTypes[k] += 1;
+			else useTypes[k] <- 1;
+			heightSum += top;
+			weighted += Math.abs(x-centerx)+Math.abs(z-centerz);
+		}
+		windows=Math.max(windows,Math.iceil(float(windowBlockCells)/2));
+		stairs=Math.max(stairs,Math.iceil(float(stairBlockCells)/2));
+		local area=(box.max[0]-box.min[0])*(box.max[2]-box.min[2]);
+		local checks=[],score=100;
+		foreach(check in [
+			["windows",windows,criteria["minWindows"]],
+			["doors",doors,criteria["minDoors"]],
+			["stairs",stairs,criteria["minStairs"]],
+			["lights",lights,criteria["minLights"]],
+		]){
+			local label=check[0],actual=check[1],required=check[2];
+			if(required==undefined) continue;
+			required=intArg(required,"criteria.min"..label);
+			local pass=actual>=required;
+			checks .. {name=label,actual=actual,required=required,status=pass?"pass":"fail"};
+			if(!pass) score -= Math.min(30,30.0*(required-actual)/Math.max(required,1));
+		}
+		if(occupied==0) score=0;
+		local occupiedRatio=area?float(occupied)/area:0;
+		if(criteria["requireBuiltStructure"] && build==0){score=0;checks .. {name="builtStructure",status="fail"};}
+		return {
+			score=Math.clamp(score,0,100),checks=checks,
+			doors=doors,windows=windows,stairs=stairs,lights=lights,solidFreeBlocks=solidfb,
+			windowBlockCells=windowBlockCells,stairBlockCells=stairBlockCells,
+			occupiedColumns=occupied,occupiedRatio=occupiedRatio,buildTopColumns=build,terrainTopColumns=terrain,
+			materialKinds=length(useTypes),averageTop=occupied?float(heightSum)/occupied:null,
+			centerDeviation=occupied?float(weighted)/occupied:null,
+		};
+	}
+
+	static function collisionMetric( grid, box){
+		local total=box.rect.w*box.rect.h*box.rect.d,solid=0,topFaces=0,shapeKinds={};
+		for(local z=0;z<box.rect.d;++z)
+		for(local x=0;x<box.rect.w;++x)
+		for(local y=0;y<box.rect.h;++y){
+			local value=collisionAt(grid,box,box.min[0]+x,box.min[1]+y,box.min[2]+z);
+			local shape=value&63;
+			if(!shape) continue;
+			++solid;
+			shape="%d" % shape;
+			if(shape in shapeKinds) shapeKinds[shape] += 1;
+			else shapeKinds[shape] <- 1;
+			if(y+1>=box.rect.h || !collisionSolid(collisionAt(
+				grid,box,box.min[0]+x,box.min[1]+y+1,box.min[2]+z))) ++topFaces;
+		}
+		return {
+			advisory=true,
+			chunkSize=[collisionChunkSize,collisionChunkSize,collisionChunkSize],
+			chunkCellLimit=collisionChunkVolume,
+			volume=total,solidCells=solid,
+			solidRatio=total?float(solid)/total:0,
+			exposedTopCells=topFaces,
+			shapeKinds=shapeKinds,
+		};
+	}
+
+	static function evaluateStructure( args){
+		local editor=resolveEditor(args),box=bounds(args["box"],"box",editor);
+		local criteria=tableArg(args["criteria"]||{},"criteria"),routes=criteria["routes"]||[];
+		local routeResults=[],routeScore=100,routeFailures=0;
+		local grid=collisionVoxelGrid(editor,box);
+		foreach(route in arrayArg(routes,"criteria.routes")){
+			local result=routeMetric(editor,box,route,grid);
+			routeResults .. result;
+			if(!result.found) ++routeFailures;
+		}
+		if(length(routeResults)) routeScore=Math.max(0,100-routeFailures*100.0/length(routeResults));
+		else routeScore=null;
+		local architecture=architectureMetric(editor,box,criteria);
+		local validation=validate(args);
+		return {
+			mapId=editor.mapid,revision=revision(editor),box={min=box.min,max=box.max},
+			validation={score=validation.valid?100:0,valid=validation.valid,errors=validation.errors,warnings=validation.warnings},
+			routeTopology={
+				score=routeScore,routes=routeResults,
+				status=routeScore==null?"not-evaluated":routeScore>=100?"connected":"disconnected",
+				advisory=true,
+				note="Checks voxel topology only. It does not model character collision size, jump strength, door logic, or final gameplay reachability.",
+			},
+			architecture=architecture,
+			collision=collisionMetric(grid,box),
+		};
+	}
+
+	static function repair( args){
+		local editor=resolveEditor(args);
+		expectedRevision(args,editor);
+		local repairs=arrayArg(args["repairs"],"repairs");
+		if(!length(repairs)) fail("repairs must not be empty");
+		local bop=BlockOperation(editor.bw),removed=0;
+		foreach(id in repairs){
+			switch(id){
+			case "removeDuplicateFreeBlocks":
+				foreach(group in editor.bw.duplicationCheck()){
+					for(local l=0;l<length(group)-1;++l){
+						if(bop._ercfblk(group[l])) ++removed;
+					}
+				}
+				break;
+			case "removeOutsideFreeBlocks":
+				local bnd=IRect3D(0,0,0,editor.bw.w,editor.bw.h,editor.bw.d);
+				foreach(fb in editor.bw.collectFreeBlocks(-1,[])){
+					if(!fb.br.contacts(bnd) && bop._ercfblk(fb.fbuid)) ++removed;
+				}
+				break;
+			default:
+				fail("Unsupported repair: %S" % id);
+			}
+		}
+		if(!bop.len()) return {repaired=false,revision=revision(editor),removedFreeBlocks=0};
+		bop.submit(editor);
+		editor.refresh();
+		return {repaired=true,revision=revision(editor),removedFreeBlocks=removed};
+	}
+
+	static function catalogPath(){
+		local dir=FileRef("work/ai");
+		dir.mkdirs();
+		return FileRef(dir,"map-catalog.json");
+	}
+
+	static function loadCatalogCache(){
+		local file=catalogPath();
+		if(!file.exists()) return {formatVersion=1,entries={}};
+		return decodeJSON(file.load());
+	}
+
+	static function saveCatalogCache( cache){
+		local bb=encodeJSON(cache,true,ByteBuffer()); bb.pos=0;
+		catalogPath().save(bb);
+	}
+
+	static function catalogRefresh(){
+		local old=loadCatalogCache(),all=catalog({kind="all"},100000),entries={};
+		foreach(item in all.items){
+			local ref=item.ref,key;
+			if(ref.kind=="asset") key="asset/"..ref.assetId;
+			else key=ref.kind.."/"..ref.typeId.."/"..ref.variantId;
+			local annotations=old.entries[key]?.annotations;
+			entries[key] <- {engine=item,annotations=annotations||{}};
+		}
+		local cache={formatVersion=1,entries=entries,updatedAt=Date().asString()};
+		saveCatalogCache(cache);
+		return {path="work/ai/map-catalog.json",entryCount=length(all.items),truncated=all.truncated};
+	}
+
+	static function catalogAnnotate( args){
+		local ref=tableArg(args["ref"],"ref");
+		local key;
+		if(ref["kind"]=="asset") key="asset/"..stringArg(ref["assetId"],"ref.assetId");
+		else key=stringArg(ref["kind"],"ref.kind").."/"..intArg(ref["typeId"],"ref.typeId")..
+			"/"..intArg(ref["variantId"],"ref.variantId");
+		local cache=loadCatalogCache();
+		if(!cache.entries[key]) fail("Catalog entry not found. Run rpgcobo_editor_map_catalog_refresh first.",-32004);
+		cache.entries[key].annotations = deepclone(tableArg(args["annotations"],"annotations"));
+		saveCatalogCache(cache);
+		return {ref=ref,annotations=cache.entries[key].annotations,path="work/ai/map-catalog.json"};
+	}
+
+	static function nextMapId(){
+		for(local l=0;l<1000;++l){
+			local id="M%03d"%l;
+			if(!::conf.map[id]) return id;
+		}
+		fail("No map ID is available",-32003);
+	}
+
+	static function nextAssetId(){
+		for(local l=0;l<1000;++l){
+			local id="MA%03d"%l;
+			if(!::conf._resource.map_asset[id]) return id;
+		}
+		fail("No map asset ID is available",-32003);
+	}
+
+	static function checkGroup( groupid, asset=false){
+		local groups=asset ? ::conf._resource.map_asset._meta.groups : ::conf.map._meta.groups;
+		local group=groups.find(@(v) v.id==groupid);
+		if(!group) fail("Group not found: %d" % groupid,-32004);
+		return group;
+	}
+
+	static function encodeMapShot( bw){
+		local tex=MapCanvas.captureMapShot(bw),img=RGBAImage(tex.width,tex.height),old=skGetRenderTarget();
+		skSetRenderTarget(tex);
+		skReadPixels(0,0,img.width,img.height,img);
+		skSetRenderTarget(old);
+		local bb=img.encodeWebp(75); bb.pos=0;
+		return bb;
+	}
+
+	static function createMap( args){
+		local source=tableArg(args["source"],"source"),sourcekind=source["kind"]||"template";
+		local mapid=args["mapId"] ? stringArg(args["mapId"],"mapId") : nextMapId();
+		if(::conf.map[mapid]) fail("Map ID already exists: %S" % mapid,-32602);
+		local groupid=intArg(args["groupId"]??-1,"groupId"),group=checkGroup(groupid);
+		local name=tableArg(args["name"]||{[::conf.setting.projlang]="Map "..mapid},"name");
+		local data,bw,webp,srcid;
+		switch(sourcekind){
+		case "template":
+		case "map":
+			srcid=stringArg(source["mapId"],"source.mapId");
+			if(!::conf.map[srcid]) fail("Source map not found: %S" % srcid,-32004);
+			data=deepclone(::conf.map[srcid]);
+			bw=ObjectInput.decode(::getResource(`/data/mapdata/${srcid}.bw`).loadData());
+			webp=::getResource(`/data/mapdata/${srcid}.webp`).loadData();
+			break;
+		case "blank":
+			local baseid=source["baseMapId"]||"M980",size=ivec(source["size"]||[128,64,128],"source.size");
+			if(!::conf.map[baseid]) fail("Blank template not found: %S" % baseid,-32004);
+			if(size[0]<2||size[0]>1024||size[1]<2||size[1]>128||size[2]<2||size[2]>1024) fail("Invalid blank map size");
+			data=deepclone(::conf.map[baseid]);
+			bw=BlockWorld(); bw.setSize(size[0],size[1],size[2]);
+			if(source["floor"]!=false) bw.fillBlock(IRect3D(0,0,0,size[0],1,size[2]),1);
+			webp=null;
+			break;
+		default:
+			fail("source.kind must be template, map, or blank");
+		}
+		data.name=deepclone(name);
+		data.size=[bw.w,bw.h,bw.d];
+		local commit=@(){
+			local dir=::getResource("/data/mapdata").file;
+			::conf.map[mapid] <- data;
+			FileRef(dir,mapid..".bw").save(ObjectOutput.encode(bw));
+			FileRef(dir,mapid..".webp").save(webp||encodeMapShot(bw));
+			group.maps .. mapid;
+			::getResource("/.x/map").save();
+			::skstudio.fileview.refreshDir("/data/mapdata");
+			::skstudio.fileview.refreshDir("/.x/map");
+			if(args["open"]) ::skstudio.openEditor("/.x/map/"..mapid);
+			return true;
+		};
+		return ::mcpserv.processChange({
+			message="Create RPG-Cobo map %S (%S)" % (name[::conf.setting.projlang]||mapid,mapid),
+			commit=commit,
+			rollback=@(){ return false; },
+		});
+	}
+
+	static function createAsset( args){
+		local editor=resolveEditor(args);
+		expectedRevision(args,editor);
+		local box=bounds(args["box"],"box",editor),subbw=editor.bw.createCopy(box.rect);
+		local assetid=args["assetId"]&&args["assetId"]!="auto" ? stringArg(args["assetId"],"assetId") : nextAssetId();
+		if(::conf._resource.map_asset[assetid]) fail("Map asset ID already exists: %S" % assetid,-32602);
+		local groupid=intArg(args["groupId"]??0,"groupId");
+		checkGroup(groupid,true);
+		local name=tableArg(args["name"]||{[::conf.setting.projlang]="Map Asset"},"name");
+		local bb=ObjectOutput.encode(subbw),cbb=compressZSTD(bb,6),data={
+			name=deepclone(name),group=groupid,bw64=encodeBASE64(cbb),tags=args["tags"]||0,
+		};
+		return ::mcpserv.processChange({
+			message="Create map asset %S (%S)" % (name[::conf.setting.projlang]||assetid,assetid),
+			commit=@(){
+				::conf._resource.map_asset[assetid] <- data;
+				local r=::getResource("/.x/map_asset"); r.save();
+				::skstudio.flushEditor("/.x/map_asset");
+				return true;
+			},
+			rollback=@(){ return false; },
+		});
+	}
+
+	static function save( args){
+		local editor=resolveEditor(args);
+		expectedRevision(args,editor);
+		local validation=validate(args);
+		if(!validation.valid) fail("Map validation failed; use rpgcobo_editor_map_validate", -32005);
+		editor.updateMapShot();
+		local backup=null;
+		if(args["backup"] && editor.mapid){
+			local dirname="work/ai/map-backups/"..editor.mapid.."/"..int(skGetTime()*1000);
+			local dir=FileRef(dirname); dir.mkdirs();
+			editor.bwres.file.copyTo(FileRef(dir,editor.mapid..".bw"));
+			local webp=::getResource(`/data/mapdata/${editor.mapid}.webp`);
+			webp.file.copyTo(FileRef(dir,editor.mapid..".webp"));
+			local bb=encodeJSON(editor.data,true,ByteBuffer());bb.pos=0;
+			FileRef(dir,"map.json").save(bb);
+			backup=dirname;
+		}
+		editor.save();
+		return {saved=true,revision=revision(editor),validation=validation,backup=backup};
+	}
+}
